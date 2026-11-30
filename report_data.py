@@ -1,5 +1,7 @@
+import gc
 import os
 import csv
+import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from typing import Dict, List, Any, Optional, Tuple
@@ -29,15 +31,56 @@ _PBP_COLUMNS = (
 _LINEUP_COLUMNS = "game_id,name,toi,team,venue,position"
 
 
-def _rest_fetch_all(table: str, columns: str, page_size: int = 1000) -> List[Dict[str, Any]]:
-    """Fetch every row of a Supabase table, pages in parallel over keep-alive TLS.
+def _intern(val: str) -> str:
+    return sys.intern(val) if val else ""
 
-    The old code walked 26 pages sequentially; that alone was ~14 s for
-    pwhl_pbp. Pages are still capped at 1000 rows (PostgREST limit) but are
-    fetched concurrently.
-    """
+
+class _ReportRow:
+    """Compact __slots__ dict-compatible PBP row for ReportDataStore."""
+
+    __slots__ = (
+        "game_id", "date", "season", "state", "timestamp", "score_state",
+        "team_for", "team_against", "strength", "event", "period",
+        "x", "y", "adj_x", "adj_y",
+        "shooter", "assist1", "assist2", "goalie",
+        "is_goal", "is_shot", "is_block", "is_miss", "is_corsi", "is_fenwick",
+        "on_ice_home", "on_ice_away", "on_ice_all",
+        "xG", "video_url", "video_time",
+    )
+
+    def __init__(self, *vals: Any) -> None:
+        for slot, val in zip(self.__slots__, vals):
+            setattr(self, slot, val)
+
+    def __getitem__(self, key: str) -> Any:
+        try:
+            return getattr(self, key)
+        except AttributeError as exc:
+            raise KeyError(key) from exc
+
+    def __setitem__(self, key: str, value: Any) -> None:
+        setattr(self, key, value)
+
+    def get(self, key: str, default: Any = None) -> Any:
+        return getattr(self, key, default)
+
+    def __contains__(self, key: object) -> bool:
+        return isinstance(key, str) and hasattr(self, key)
+
+    def keys(self) -> Tuple[str, ...]:
+        return self.__slots__
+
+
+def _rest_iter_pages(table: str, columns: str, page_size: int = 1000):
+    """Yield Supabase table pages in bounded 4-page waves to keep peak RAM low."""
     url = (os.environ.get("SUPABASE_URL") or "").strip().rstrip("/")
     key = (os.environ.get("SUPABASE_KEY") or "").strip()
+    if not url or not key:
+        try:
+            from line_tool_api import _load_supabase_creds
+            url, key = _load_supabase_creds()
+        except Exception:
+            pass
     if not url or not key:
         raise RuntimeError("SUPABASE_URL and SUPABASE_KEY must be set.")
     base = f"{url}/rest/v1/{table}"
@@ -57,9 +100,13 @@ def _rest_fetch_all(table: str, columns: str, page_size: int = 1000) -> List[Dic
             total = int(cr.split("/", 1)[1])
         except ValueError:
             total = 0
-    if total <= 1:
+    if total <= 0:
+        return
+    if total == 1:
         data = probe.json()
-        return data if isinstance(data, list) else []
+        if isinstance(data, list) and data:
+            yield data
+        return
 
     def _fetch_page(offset: int) -> List[Dict[str, Any]]:
         resp = _HTTP.get(
@@ -73,10 +120,20 @@ def _rest_fetch_all(table: str, columns: str, page_size: int = 1000) -> List[Dic
         return page if isinstance(page, list) else []
 
     offsets = list(range(0, total, page_size))
+    batch_size = 4
+    with ThreadPoolExecutor(max_workers=min(batch_size, len(offsets))) as pool:
+        for i in range(0, len(offsets), batch_size):
+            wave = offsets[i : i + batch_size]
+            for page in pool.map(_fetch_page, wave):
+                if page:
+                    yield page
+
+
+def _rest_fetch_all(table: str, columns: str, page_size: int = 1000) -> List[Dict[str, Any]]:
+    """Fetch every row of a Supabase table in bounded waves."""
     rows: List[Dict[str, Any]] = []
-    with ThreadPoolExecutor(max_workers=min(8, len(offsets))) as pool:
-        for page in pool.map(_fetch_page, offsets):
-            rows.extend(page)
+    for page in _rest_iter_pages(table, columns, page_size=page_size):
+        rows.extend(page)
     return rows
 
 
@@ -178,186 +235,142 @@ class ReportDataStore:
         # Store video-capable events separately (populated below)
         self.video_events: List[Dict[str, Any]] = []
 
-        raw_rows = self._fetch_pbp_rows_supabase()
         self._data_source = "supabase"
-        self._process_pbp_rows(raw_rows)
+        for page in _rest_iter_pages("pwhl_pbp", _PBP_COLUMNS):
+            self._process_pbp_rows(page)
 
         # Aggregate per game/team + orientation normalization
         self._aggregate_and_normalize()
         self.loaded = True
+        gc.collect()
 
-    def _fetch_pbp_rows_supabase(self) -> List[Dict[str, str]]:
-        """Fetch all PBP rows from Supabase, returning internal-format dicts."""
-        all_rows = _rest_fetch_all("pwhl_pbp", _PBP_COLUMNS)
+    def _process_pbp_rows(self, raw_rows: List[Dict[str, Any]]):
+        """Process raw Supabase PBP rows into compact _ReportRow objects."""
+        def parse_onice(txt: str) -> Tuple[str, ...]:
+            if not txt:
+                return ()
+            if ' - ' in txt:
+                return tuple(_intern(p.strip()) for p in txt.split(' - ') if p.strip())
+            s = txt.strip()
+            return (_intern(s),) if s else ()
 
-        # Map Supabase column names to the internal keys used by _process_pbp_rows
-        mapped: List[Dict[str, str]] = []
-        for r in all_rows:
-            mapped.append({
-                "game_id": str(r.get("game_id") or ""),
-                "id": str(r.get("event_id") or ""),
-                "game_date": str(r.get("game_date") or ""),
-                "timestamp": str(r.get("timestamp") or ""),
-                "event": str(r.get("event") or ""),
-                "team": str(r.get("team") or ""),
-                "venue": str(r.get("venue") or ""),
-                "team_home": str(r.get("team_home") or ""),
-                "team_away": str(r.get("team_away") or ""),
-                "period": str(r.get("period") or ""),
-                "perspective": str(r.get("perspective") or ""),
-                "strength": str(r.get("strength") or ""),
-                "p1_no": str(r.get("p1_no") or ""),
-                "p1_name": str(r.get("p1_name") or ""),
-                "p2_no": str(r.get("p2_no") or ""),
-                "p2_name": str(r.get("p2_name") or ""),
-                "p3_no": str(r.get("p3_no") or ""),
-                "p3_name": str(r.get("p3_name") or ""),
-                "g_no": str(r.get("g_no") or ""),
-                "goalie_name": str(r.get("goalie_name") or ""),
-                "home_players": str(r.get("home_players") or ""),
-                "home_players_names": str(r.get("home_players_names") or ""),
-                "away_players": str(r.get("away_players") or ""),
-                "away_players_names": str(r.get("away_players_names") or ""),
-                "x": str(r.get("x")) if r.get("x") is not None else "",
-                "y": str(r.get("y")) if r.get("y") is not None else "",
-                "xG": str(r.get("xg")) if r.get("xg") is not None else "",
-                "ScoreState": str(r.get("score_state") or ""),
-                "BoxID": str(r.get("box_id") or ""),
-                "competition": str(r.get("competition") or ""),
-                "season": str(r.get("season") or ""),
-                "state": str(r.get("state") or ""),
-            })
-        return mapped
-
-    def _process_pbp_rows(self, raw_rows: List[Dict[str, str]]):
-        """Process raw PBP row dicts into self.rows / self.game_meta / self.video_events."""
         for row in raw_rows:
-            # Store basic meta once (augment with home/away if available)
-            gid = str(row.get('game_id') or '')
+            gid = _intern(str(row.get('game_id') or ''))
             if gid and gid not in self.game_meta:
                 self.game_meta[gid] = {
-                    'date': row.get('game_date') or '',
-                    'season': row.get('season') or '',
-                    'state': row.get('state') or '',
-                    'home_team': row.get('team_home') or '',
-                    'away_team': row.get('team_away') or ''
+                    'date': _intern(str(row.get('game_date') or '')),
+                    'season': _intern(str(row.get('season') or '')),
+                    'state': _intern(str(row.get('state') or '')),
+                    'home_team': _intern(str(row.get('team_home') or '')),
+                    'away_team': _intern(str(row.get('team_away') or '')),
                 }
-            # Only process shot-attempt related events (Shot, Goal, Block, Miss) + Penalties (for filtering)
-            ev = (row.get('event') or '').strip()
-            # Include penalty for plotting (if coordinates exist later) & filtering, even if no coords
-            if ev not in ('Shot','Goal','Block','Miss','Penalty'):
+            ev = _intern(str(row.get('event') or '').strip())
+            if ev not in ('Shot', 'Goal', 'Block', 'Miss', 'Penalty'):
                 continue
-            strength = row.get('strength') or ''
-            team = row.get('team') or ''
-            home = row.get('team_home') or ''
-            away = row.get('team_away') or ''
-            venue = row.get('venue') or ''
-            period = row.get('period') or ''
-            timestamp = row.get('timestamp') or ''
-            shooter = row.get('p1_name') or ''
-            assist1 = row.get('p2_name') or ''
-            assist2 = row.get('p3_name') or ''
-            goalie = row.get('goalie_name') or ''
-            score_state = row.get('ScoreState') or ''
-            # On-ice player names (home / away) come as hyphen-separated in export (see export_utils)
-            def parse_onice(txt: str) -> List[str]:
-                """Parse on-ice players string.
-                Export uses ' - ' (space-hyphen-space) as delimiter between players.
-                Player names can contain hyphens (e.g., 'Marie-Philip Poulin'), so we ONLY
-                split on the exact ' - ' sequence. If that sequence is absent, treat the
-                whole string as a single player name (after stripping)."""
-                if not txt:
-                    return []
-                if ' - ' in txt:
-                    return [p.strip() for p in txt.split(' - ') if p.strip()]
-                return [txt.strip()]
-            home_on = parse_onice(row.get('home_players_names') or '')
-            away_on = parse_onice(row.get('away_players_names') or '')
-            on_ice_all = sorted({*home_on, *away_on})
-            # Coordinates
+            strength = _intern(str(row.get('strength') or ''))
+            team = _intern(str(row.get('team') or ''))
+            home = _intern(str(row.get('team_home') or ''))
+            away = _intern(str(row.get('team_away') or ''))
+            period = _intern(str(row.get('period') or ''))
+            timestamp = str(row.get('timestamp') or '')
+            shooter = _intern(str(row.get('p1_name') or ''))
+            assist1 = _intern(str(row.get('p2_name') or ''))
+            assist2 = _intern(str(row.get('p3_name') or ''))
+            goalie = _intern(str(row.get('goalie_name') or ''))
+            score_state = _intern(str(row.get('score_state') if row.get('score_state') is not None else (row.get('ScoreState') or '')))
+
+            home_on = parse_onice(str(row.get('home_players_names') or ''))
+            away_on = parse_onice(str(row.get('away_players_names') or ''))
+            on_ice_all = tuple(sorted({*home_on, *away_on})) if (home_on or away_on) else ()
+
+            xv = row.get('x')
             try:
-                x = float(row.get('x') or '')
+                x = float(xv) if xv not in (None, '') else None
             except Exception:
                 x = None
+            yv = row.get('y')
             try:
-                y = float(row.get('y') or '')
+                y = float(yv) if yv not in (None, '') else None
             except Exception:
                 y = None
-            # Determine shooting team for Corsi logic:
-            # For Block rows we now record the SHOOTING team (export logic adjusted) so we can treat uniformly.
-            shooting_team = team
-            # Attempt flags
-            is_goal = (ev == 'Goal')
-            is_shot = ev in ('Shot','Goal')
-            is_block = (ev == 'Block')
-            is_miss = (ev == 'Miss')
-            is_corsi = ev in ('Shot','Goal','Miss','Block')
-            is_fenwick = ev in ('Shot','Goal','Miss')  # Unblocked attempts
-            # Build row
-            rec = {
-                'game_id': gid,
-                'date': self.game_meta[gid]['date'] if gid else '',
-                'season': self.game_meta[gid]['season'] if gid else '',
-                'state': self.game_meta[gid]['state'] if gid else '',
-                'timestamp': timestamp,
-                'score_state': score_state,
-                'team_for': shooting_team,
-                'team_against': away if shooting_team == home else home if shooting_team == away else '',
-                'strength': strength,
-                'event': ev,
-                'period': period,
-                'x': x,
-                'y': y,
-                'shooter': shooter,
-                'assist1': assist1,
-                'assist2': assist2,
-                'goalie': goalie,
-                'is_goal': is_goal,
-                'is_shot': is_shot,
-                'is_block': is_block,
-                'is_miss': is_miss,
-                'is_corsi': is_corsi,
-                'is_fenwick': is_fenwick,
-                'on_ice_home': home_on,
-                'on_ice_away': away_on,
-                'on_ice_all': on_ice_all,
-            }
-            # Expected goals (string to float if present)
-            xg_raw = row.get('xG')
+
+            xg_raw = row.get('xg') if row.get('xg') is not None else row.get('xG')
             if xg_raw not in (None, ''):
                 try:
-                    rec['xG'] = float(xg_raw)
+                    xg_val: Optional[float] = float(xg_raw)
                 except Exception:
-                    rec['xG'] = None
+                    xg_val = None
             else:
-                rec['xG'] = None
-            # Always add video_url and video_time keys, even if missing in source data
-            rec['video_url'] = row.get('video_url') or row.get('Video URL') or ''
-            rec['video_time'] = row.get('video_time') or row.get('Video Time') or ''
+                xg_val = None
+
+            shooting_team = team
+            team_against = away if shooting_team == home else (home if shooting_team == away else '')
+            is_goal = (ev == 'Goal')
+            is_shot = ev in ('Shot', 'Goal')
+            is_block = (ev == 'Block')
+            is_miss = (ev == 'Miss')
+            is_corsi = ev in ('Shot', 'Goal', 'Miss', 'Block')
+            is_fenwick = ev in ('Shot', 'Goal', 'Miss')
+
+            gm = self.game_meta.get(gid) if gid else None
+            v_url = _intern(str(row.get('video_url') or row.get('Video URL') or ''))
+            v_time = str(row.get('video_time') or row.get('Video Time') or '')
+
+            rec = _ReportRow(
+                gid,
+                gm['date'] if gm else '',
+                gm['season'] if gm else '',
+                gm['state'] if gm else '',
+                timestamp,
+                score_state,
+                shooting_team,
+                team_against,
+                strength,
+                ev,
+                period,
+                x,
+                y,
+                None,
+                None,
+                shooter,
+                assist1,
+                assist2,
+                goalie,
+                is_goal,
+                is_shot,
+                is_block,
+                is_miss,
+                is_corsi,
+                is_fenwick,
+                home_on,
+                away_on,
+                on_ice_all,
+                xg_val,
+                v_url,
+                v_time,
+            )
             self.rows.append(rec)
-            # Capture video-tagged events (any non-empty URL). If time missing or invalid, default to 0.
-            if rec['video_url'] and rec['event'] in ('Shot','Goal','Block','Miss','Penalty'):
-                raw_vtime = rec.get('video_time')
+            if v_url and ev in ('Shot', 'Goal', 'Block', 'Miss', 'Penalty'):
                 vtime: int = 0
-                if raw_vtime not in (None, '', 'NaN'):
+                if v_time not in ('', 'NaN'):
                     try:
-                        vtime = int(float(raw_vtime))
+                        vtime = int(float(v_time))
                     except Exception:
                         vtime = 0
                 self.video_events.append({
-                    'game_id': rec['game_id'],
-                    'season': rec['season'],
-                    'state': rec['state'],
-                    'team': rec['team_for'],
-                    'opponent': rec.get('team_against',''),
-                    'event': rec['event'],
-                    'player': rec['shooter'] or '',
-                    'video_url': rec['video_url'],
+                    'game_id': gid,
+                    'season': rec.season,
+                    'state': rec.state,
+                    'team': shooting_team,
+                    'opponent': team_against,
+                    'event': ev,
+                    'player': shooter,
+                    'video_url': v_url,
                     'video_time': vtime,
-                    'period': rec.get('period',''),
-                    'strength': rec.get('strength',''),
-                    'date': rec.get('date',''),
-                    'has_explicit_time': bool(raw_vtime not in (None, '', 'NaN'))
+                    'period': period,
+                    'strength': strength,
+                    'date': rec.date,
+                    'has_explicit_time': bool(v_time not in ('', 'NaN')),
                 })
 
     def _aggregate_and_normalize(self):

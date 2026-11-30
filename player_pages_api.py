@@ -7,8 +7,10 @@ Serves fast, TTL-cached shot-level data (including coordinates, `box_id`, `xg`,
 """
 from __future__ import annotations
 
+import gc
 import json
 import math
+import sys
 import threading
 import time
 import urllib.parse
@@ -119,15 +121,18 @@ def _sb_iter_pages(
         return
 
     offsets = list(range(0, total, page_size))
-    with ThreadPoolExecutor(max_workers=min(8, max(1, len(offsets)))) as ex:
-        futs = [
-            ex.submit(_sb_fetch_range, url, key, table, params, off, page_size)
-            for off in offsets
-        ]
-        for fut in futs:
-            chunk = fut.result()
-            if chunk:
-                yield chunk
+    batch_size = 4
+    with ThreadPoolExecutor(max_workers=min(batch_size, max(1, len(offsets)))) as ex:
+        for i in range(0, len(offsets), batch_size):
+            wave = offsets[i : i + batch_size]
+            futs = [
+                ex.submit(_sb_fetch_range, url, key, table, params, off, page_size)
+                for off in wave
+            ]
+            for fut in futs:
+                chunk = fut.result()
+                if chunk:
+                    yield chunk
 
 
 def _sb_fetch_all(
@@ -208,17 +213,92 @@ def _load_player_pages_cache(force: bool = False) -> dict[str, Any]:
         return _build_player_pages_cache(url, key)
 
 
+def _intern(val: str) -> str:
+    return sys.intern(val) if val else ""
+
+
+class _SlotDict:
+    """Compact read-only Mapping backed by `__slots__` (~6x smaller than dict)."""
+
+    __slots__ = ()
+
+    def __getitem__(self, key: str) -> Any:
+        try:
+            return getattr(self, key)
+        except AttributeError as exc:
+            raise KeyError(key) from exc
+
+    def get(self, key: str, default: Any = None) -> Any:
+        return getattr(self, key, default)
+
+    def __contains__(self, key: object) -> bool:
+        return isinstance(key, str) and hasattr(self, key)
+
+    def keys(self) -> tuple[str, ...]:
+        return self.__slots__
+
+    def items(self):
+        return [(k, getattr(self, k)) for k in self.__slots__]
+
+    def to_dict(self) -> dict[str, Any]:
+        return {k: getattr(self, k) for k in self.__slots__}
+
+
+class _ShotEvent(_SlotDict):
+    __slots__ = (
+        "gameId", "eventId", "date", "season", "state", "period", "timestamp",
+        "strength", "scoreState", "event", "outcome", "goal", "shot",
+        "x", "y", "boxId", "xG", "shotDistance",
+        "forTeam", "forTeamCode", "opponent", "opponentCode",
+        "homeTeam", "awayTeam", "isHomeFor",
+        "shooter", "a1", "a2", "goalie",
+        "homeOnIce", "awayOnIce",
+        "videoId", "videoUrl", "videoTime",
+    )
+
+    def __init__(self, *vals: Any) -> None:
+        for slot, val in zip(self.__slots__, vals):
+            setattr(self, slot, val)
+
+
+class _LineupRow(_SlotDict):
+    __slots__ = ("gameId", "season", "state", "team", "name", "position", "toiSec")
+
+    def __init__(self, *vals: Any) -> None:
+        for slot, val in zip(self.__slots__, vals):
+            setattr(self, slot, val)
+
+
+class _ZoneTimeTeamRow(_SlotDict):
+    __slots__ = ("gameId", "season", "state", "team", "teamName", "strength", "liveS", "ozS", "nzS", "dzS")
+
+    def __init__(self, *vals: Any) -> None:
+        for slot, val in zip(self.__slots__, vals):
+            setattr(self, slot, val)
+
+
+class _ZoneTimePlayerRow(_SlotDict):
+    __slots__ = (
+        "gameId", "season", "state", "team", "playerId", "name",
+        "liveS", "ozS", "nzS", "dzS", "ev5v5LiveS", "ev5v5OzPct", "ev5v5DzPct",
+    )
+
+    def __init__(self, *vals: Any) -> None:
+        for slot, val in zip(self.__slots__, vals):
+            setattr(self, slot, val)
+
+
 def _build_player_pages_cache(url: str, key: str) -> dict[str, Any]:
     global _CACHE_DATA, _CACHE_TS
     teams_raw = _load_teams()
     teams_by_name: dict[str, dict[str, Any]] = {}
     teams_by_id: dict[int, dict[str, Any]] = {}
     for info in teams_raw:
-        nm = str(info.get("name") or "").strip()
+        nm = _intern(str(info.get("name") or "").strip())
         rec = {
-            "code": str(info.get("code") or "").upper(),
+            "code": _intern(str(info.get("code") or "").upper()),
             "name": nm,
-            "color": str(info.get("color") or "#8E7CD6"),
+            "color": _intern(str(info.get("color") or "#8E7CD6")),
             "id": info.get("id"),
         }
         if nm:
@@ -240,18 +320,9 @@ def _build_player_pages_cache(url: str, key: str) -> dict[str, Any]:
     zt_team_cols = "game_id,season,state,team,team_name,strength,live_s,oz_s,nz_s,dz_s"
     zt_player_cols = "game_id,season,state,team,player_id,name,live_on_ice_s,oz_s,nz_s,dz_s,ev5v5_live_s,ev5v5_oz_pct,ev5v5_dz_pct"
 
-    with ThreadPoolExecutor(max_workers=5) as ex:
-        fut_pbp = ex.submit(
-            _sb_fetch_all,
-            url,
-            key,
-            "pwhl_pbp",
-            {
-                "select": pbp_cols,
-                "event": f"in.({','.join(_SHOT_EVENTS)})",
-                "order": "game_date.asc,game_id.asc,event_id.asc",
-            },
-        )
+    # Fetch the 4 smaller tables first so they are compacted & freed before
+    # streaming the larger pwhl_pbp table, keeping peak RAM low.
+    with ThreadPoolExecutor(max_workers=4) as ex:
         fut_lineups = ex.submit(
             _sb_fetch_all,
             url,
@@ -286,7 +357,6 @@ def _build_player_pages_cache(url: str, key: str) -> dict[str, Any]:
             "pwhl_zone_time_players",
             {"select": zt_player_cols},
         )
-        pbp_rows = fut_pbp.result()
         lineup_rows = fut_lineups.result()
         player_rows = fut_players.result()
         zt_team_rows = fut_zt_teams.result()
@@ -295,7 +365,7 @@ def _build_player_pages_cache(url: str, key: str) -> dict[str, Any]:
     # Build player directory keyed by normalized name -> canonical display name & profile
     players_by_norm: dict[str, dict[str, Any]] = {}
     for pr in player_rows:
-        nm = str(pr.get("name") or "").strip()
+        nm = _intern(str(pr.get("name") or "").strip())
         if not nm:
             continue
         nn = _norm_name(nm)
@@ -304,32 +374,33 @@ def _build_player_pages_cache(url: str, key: str) -> dict[str, Any]:
         players_by_norm[nn] = {
             "playerId": pr.get("player_id"),
             "name": nm,
-            "jersey": str(pr.get("jersey_number") or ""),
-            "position": str(pr.get("position") or "").upper(),
+            "jersey": _intern(str(pr.get("jersey_number") or "")),
+            "position": _intern(str(pr.get("position") or "").upper()),
             "team": t_rec["name"] if t_rec else "",
             "teamCode": t_rec["code"] if t_rec else "",
             "teamColor": t_rec["color"] if t_rec else "",
         }
+    del player_rows
 
-    # Enrich from lineups (gives latest team/jersey/position across all 3 seasons + skater vs goalie sets)
+    # Enrich from lineups (gives latest team/jersey/position across all seasons + skater vs goalie sets)
     skaters_set: set[str] = set()
     goalies_set: set[str] = set()
     lineup_latest: dict[str, dict[str, Any]] = {}
     team_jersey_latest: dict[tuple[str, str], tuple[str, str, str]] = {}
-    lineups: list[dict[str, Any]] = []
+    lineups: list[_LineupRow] = []
     for lr in lineup_rows:
-        nm = str(lr.get("name") or "").strip()
+        nm = _intern(str(lr.get("name") or "").strip())
         if not nm:
             continue
-        pos = str(lr.get("position") or "").strip().upper()
+        pos = _intern(str(lr.get("position") or "").strip().upper())
         if pos in ("G", "GOALIE"):
             goalies_set.add(nm)
         else:
             skaters_set.add(nm)
-        gd = str(lr.get("game_date") or "")
-        tm = str(lr.get("team") or "").strip()
-        j_str = str(lr.get("number") or "").strip()
-        s_str = str(lr.get("season") or "").strip()
+        gd = _intern(str(lr.get("game_date") or ""))
+        tm = _intern(str(lr.get("team") or "").strip())
+        j_str = _intern(str(lr.get("number") or "").strip())
+        s_str = _intern(str(lr.get("season") or "").strip())
         t_cd, _ = _team_code_from_name(tm, teams_by_name)
         if t_cd and j_str:
             prev_tj = team_jersey_latest.get((t_cd, j_str))
@@ -343,113 +414,128 @@ def _build_player_pages_cache(url: str, key: str) -> dict[str, Any]:
                 "jersey": j_str,
                 "position": pos,
             }
-        lineups.append({
-            "gameId": lr.get("game_id"),
-            "season": s_str,
-            "state": str(lr.get("state") or "").strip(),
-            "team": tm,
-            "name": nm,
-            "position": pos,
-            "toiSec": _safe_float(lr.get("toi")) or 0.0,
-        })
+        lineups.append(_LineupRow(
+            lr.get("game_id"),
+            s_str,
+            _intern(str(lr.get("state") or "").strip()),
+            tm,
+            nm,
+            pos,
+            _safe_float(lr.get("toi")) or 0.0,
+        ))
+    del lineup_rows
 
-    # Process PBP shot attempts into compact event dicts
-    events: list[dict[str, Any]] = []
+    # Stream PBP shot attempts page-by-page into compact __slots__ _ShotEvent objects
+    events: list[_ShotEvent] = []
     seasons_set: set[str] = set()
     states_set: set[str] = set()
     strengths_set: set[str] = set()
 
-    for r in pbp_rows:
-        ev = str(r.get("event") or "").strip()
-        if ev not in _SHOT_EVENTS:
-            continue
-        season = str(r.get("season") or "").strip()
-        state = str(r.get("state") or "").strip()
-        strength = str(r.get("strength") or "").strip()
-        if season:
-            seasons_set.add(season)
-        if state:
-            states_set.add(state)
-        if strength:
-            strengths_set.add(strength)
+    pbp_pages = _sb_iter_pages(
+        url,
+        key,
+        "pwhl_pbp",
+        {
+            "select": pbp_cols,
+            "event": f"in.({','.join(_SHOT_EVENTS)})",
+            "order": "game_date.asc,game_id.asc,event_id.asc",
+        },
+        page_size=1000,
+    )
+    for page in pbp_pages:
+        for r in page:
+            ev = _intern(str(r.get("event") or "").strip())
+            if ev not in _SHOT_EVENTS:
+                continue
+            season = _intern(str(r.get("season") or "").strip())
+            state = _intern(str(r.get("state") or "").strip())
+            strength = _intern(str(r.get("strength") or "").strip())
+            if season:
+                seasons_set.add(season)
+            if state:
+                states_set.add(state)
+            if strength:
+                strengths_set.add(strength)
 
-        team_for = str(r.get("team") or "").strip()
-        home = str(r.get("team_home") or "").strip()
-        away = str(r.get("team_away") or "").strip()
-        venue = str(r.get("venue") or "").strip().lower()
-        is_home_for = venue == "home" or (bool(team_for) and team_for == home)
-        if is_home_for:
-            opponent = away
-        elif venue == "away" or (team_for and team_for == away):
-            opponent = home
-        else:
-            opponent = away if team_for == home else home
+            team_for = _intern(str(r.get("team") or "").strip())
+            home = _intern(str(r.get("team_home") or "").strip())
+            away = _intern(str(r.get("team_away") or "").strip())
+            venue = str(r.get("venue") or "").strip().lower()
+            is_home_for = venue == "home" or (bool(team_for) and team_for == home)
+            if is_home_for:
+                opponent = away
+            elif venue == "away" or (team_for and team_for == away):
+                opponent = home
+            else:
+                opponent = away if team_for == home else home
 
-        opp_code, _ = _team_code_from_name(opponent, teams_by_name)
-        for_code, _ = _team_code_from_name(team_for, teams_by_name)
+            opp_code, _ = _team_code_from_name(opponent, teams_by_name)
+            for_code, _ = _team_code_from_name(team_for, teams_by_name)
+            opp_code = _intern(opp_code or opponent)
+            for_code = _intern(for_code)
 
-        shooter = str(r.get("p1_name") or "").strip()
-        a1 = str(r.get("p2_name") or "").strip()
-        a2 = str(r.get("p3_name") or "").strip()
-        goalie = str(r.get("goalie_name") or "").strip()
-        if shooter and shooter not in goalies_set:
-            skaters_set.add(shooter)
-        if goalie:
-            goalies_set.add(goalie)
+            shooter = _intern(str(r.get("p1_name") or "").strip())
+            a1 = _intern(str(r.get("p2_name") or "").strip())
+            a2 = _intern(str(r.get("p3_name") or "").strip())
+            goalie = _intern(str(r.get("goalie_name") or "").strip())
+            if shooter and shooter not in goalies_set:
+                skaters_set.add(shooter)
+            if goalie:
+                goalies_set.add(goalie)
 
-        home_raw = str(r.get("home_players_names") or "")
-        away_raw = str(r.get("away_players_names") or "")
-        home_on_ice = tuple(p.strip() for p in home_raw.split(" - ") if p.strip()) if home_raw else ()
-        away_on_ice = tuple(p.strip() for p in away_raw.split(" - ") if p.strip()) if away_raw else ()
+            home_raw = str(r.get("home_players_names") or "")
+            away_raw = str(r.get("away_players_names") or "")
+            home_on_ice = tuple(_intern(p.strip()) for p in home_raw.split(" - ") if p.strip()) if home_raw else ()
+            away_on_ice = tuple(_intern(p.strip()) for p in away_raw.split(" - ") if p.strip()) if away_raw else ()
 
-        x = _safe_float(r.get("x"))
-        y = _safe_float(r.get("y"))
-        xg = _safe_float(r.get("xg")) or 0.0
-        dist = round(math.hypot(89.0 - x, y), 1) if (x is not None and y is not None) else None
-        vtime = _safe_float(r.get("video_time"))
-        vurl = str(r.get("video_url") or "").strip()
-        vid = _extract_yt_id(vurl) if (vurl and vtime is not None) else ""
+            x = _safe_float(r.get("x"))
+            y = _safe_float(r.get("y"))
+            xg = _safe_float(r.get("xg")) or 0.0
+            dist = round(math.hypot(89.0 - x, y), 1) if (x is not None and y is not None) else None
+            vtime = _safe_float(r.get("video_time"))
+            vurl = _intern(str(r.get("video_url") or "").strip())
+            vid = _intern(_extract_yt_id(vurl)) if (vurl and vtime is not None) else ""
 
-        outcome = _normalize_outcome(ev)
-        is_goal = 1 if outcome == "Goal" else 0
-        is_shot = 1 if outcome in ("Goal", "On Net") else 0
+            outcome = _intern(_normalize_outcome(ev))
+            is_goal = 1 if outcome == "Goal" else 0
+            is_shot = 1 if outcome in ("Goal", "On Net") else 0
 
-        events.append({
-            "gameId": r.get("game_id"),
-            "eventId": r.get("event_id"),
-            "date": str(r.get("game_date") or ""),
-            "season": season,
-            "state": state,
-            "period": str(r.get("period") or ""),
-            "timestamp": str(r.get("timestamp") or ""),
-            "strength": strength,
-            "scoreState": str(r.get("score_state") if r.get("score_state") is not None else ""),
-            "event": ev,
-            "outcome": outcome,
-            "goal": is_goal,
-            "shot": is_shot,
-            "x": x,
-            "y": y,
-            "boxId": str(r.get("box_id") or "").strip(),
-            "xG": round(xg, 4),
-            "shotDistance": dist,
-            "forTeam": team_for,
-            "forTeamCode": for_code,
-            "opponent": opponent,
-            "opponentCode": opp_code or opponent,
-            "homeTeam": home,
-            "awayTeam": away,
-            "isHomeFor": is_home_for,
-            "shooter": shooter,
-            "a1": a1,
-            "a2": a2,
-            "goalie": goalie,
-            "homeOnIce": home_on_ice,
-            "awayOnIce": away_on_ice,
-            "videoId": vid,
-            "videoUrl": vurl if vid else "",
-            "videoTime": round(vtime, 2) if vid else None,
-        })
+            events.append(_ShotEvent(
+                r.get("game_id"),
+                r.get("event_id"),
+                _intern(str(r.get("game_date") or "")),
+                season,
+                state,
+                _intern(str(r.get("period") or "")),
+                str(r.get("timestamp") or ""),
+                strength,
+                _intern(str(r.get("score_state") if r.get("score_state") is not None else "")),
+                ev,
+                outcome,
+                is_goal,
+                is_shot,
+                x,
+                y,
+                _intern(str(r.get("box_id") or "").strip()),
+                round(xg, 4),
+                dist,
+                team_for,
+                for_code,
+                opponent,
+                opp_code,
+                home,
+                away,
+                is_home_for,
+                shooter,
+                a1,
+                a2,
+                goalie,
+                home_on_ice,
+                away_on_ice,
+                vid,
+                vurl if vid else "",
+                round(vtime, 2) if vid else None,
+            ))
 
     # Build unified profiles map by display name
     profiles: dict[str, dict[str, Any]] = {}
@@ -491,20 +577,21 @@ def _build_player_pages_cache(url: str, key: str) -> dict[str, Any]:
         if gl:
             by_goalie.setdefault(gl, []).append(e)
 
-    zone_time_teams: list[dict[str, Any]] = []
+    zone_time_teams: list[_ZoneTimeTeamRow] = []
     for zr in zt_team_rows:
-        zone_time_teams.append({
-            "gameId": zr.get("game_id"),
-            "season": str(zr.get("season") or "").strip(),
-            "state": str(zr.get("state") or "").strip(),
-            "team": str(zr.get("team") or "").strip().upper(),
-            "teamName": str(zr.get("team_name") or "").strip(),
-            "strength": str(zr.get("strength") or "").strip(),
-            "liveS": _safe_float(zr.get("live_s")) or 0.0,
-            "ozS": _safe_float(zr.get("oz_s")) or 0.0,
-            "nzS": _safe_float(zr.get("nz_s")) or 0.0,
-            "dzS": _safe_float(zr.get("dz_s")) or 0.0,
-        })
+        zone_time_teams.append(_ZoneTimeTeamRow(
+            zr.get("game_id"),
+            _intern(str(zr.get("season") or "").strip()),
+            _intern(str(zr.get("state") or "").strip()),
+            _intern(str(zr.get("team") or "").strip().upper()),
+            _intern(str(zr.get("team_name") or "").strip()),
+            _intern(str(zr.get("strength") or "").strip()),
+            _safe_float(zr.get("live_s")) or 0.0,
+            _safe_float(zr.get("oz_s")) or 0.0,
+            _safe_float(zr.get("nz_s")) or 0.0,
+            _safe_float(zr.get("dz_s")) or 0.0,
+        ))
+    del zt_team_rows
 
     # Name normalization indexes so accent/case variants resolve cleanly
     norm_skater_map = {_norm_name(nm): nm for nm in skaters_clean}
@@ -530,7 +617,7 @@ def _build_player_pages_cache(url: str, key: str) -> dict[str, Any]:
         if canon:
             pid_to_name[pid_i] = canon
 
-    zone_time_players: list[dict[str, Any]] = []
+    zone_time_players: list[_ZoneTimePlayerRow] = []
     for zpr in zt_player_rows:
         pid_raw = zpr.get("player_id")
         pid_i = None
@@ -539,39 +626,40 @@ def _build_player_pages_cache(url: str, key: str) -> dict[str, Any]:
                 pid_i = int(pid_raw)
             except (TypeError, ValueError):
                 pid_i = None
-        raw_nm = str(zpr.get("name") or "").strip()
+        raw_nm = _intern(str(zpr.get("name") or "").strip())
         nm = (pid_to_name.get(pid_i) if pid_i is not None else None) or raw_nm
         if not nm:
             continue
-        zone_time_players.append({
-            "gameId": zpr.get("game_id"),
-            "season": str(zpr.get("season") or "").strip(),
-            "state": str(zpr.get("state") or "").strip(),
-            "team": str(zpr.get("team") or "").strip().upper(),
-            "playerId": pid_i,
-            "name": nm,
-            "liveS": _safe_float(zpr.get("live_on_ice_s")) or 0.0,
-            "ozS": _safe_float(zpr.get("oz_s")) or 0.0,
-            "nzS": _safe_float(zpr.get("nz_s")) or 0.0,
-            "dzS": _safe_float(zpr.get("dz_s")) or 0.0,
-            "ev5v5LiveS": _safe_float(zpr.get("ev5v5_live_s")) or 0.0,
-            "ev5v5OzPct": _safe_float(zpr.get("ev5v5_oz_pct")),
-            "ev5v5DzPct": _safe_float(zpr.get("ev5v5_dz_pct")),
-        })
+        zone_time_players.append(_ZoneTimePlayerRow(
+            zpr.get("game_id"),
+            _intern(str(zpr.get("season") or "").strip()),
+            _intern(str(zpr.get("state") or "").strip()),
+            _intern(str(zpr.get("team") or "").strip().upper()),
+            pid_i,
+            nm,
+            _safe_float(zpr.get("live_on_ice_s")) or 0.0,
+            _safe_float(zpr.get("oz_s")) or 0.0,
+            _safe_float(zpr.get("nz_s")) or 0.0,
+            _safe_float(zpr.get("dz_s")) or 0.0,
+            _safe_float(zpr.get("ev5v5_live_s")) or 0.0,
+            _safe_float(zpr.get("ev5v5_oz_pct")),
+            _safe_float(zpr.get("ev5v5_dz_pct")),
+        ))
+    del zt_player_rows
 
     # Build fast video lookup for Report shotmap enrichment (keyed by game/period/time/event[/shooter])
     video_exact: dict[tuple[str, str, str, str, str], tuple[str, float]] = {}
     video_fallback: dict[tuple[str, str, str, str], tuple[str, float]] = {}
     for e in events:
-        vid = e.get("videoId") or ""
-        vt = e.get("videoTime")
+        vid = e.videoId
+        vt = e.videoTime
         if not vid or vt is None:
             continue
-        gid_s = str(e.get("gameId") or "")
-        per_s = str(e.get("period") or "")
-        ts_s = str(e.get("timestamp") or "")
-        ev_s = str(e.get("event") or "")
-        sh_s = str(e.get("shooter") or "")
+        gid_s = _intern(str(e.gameId or ""))
+        per_s = e.period
+        ts_s = e.timestamp
+        ev_s = e.event
+        sh_s = e.shooter
         video_exact[(gid_s, per_s, ts_s, ev_s, sh_s)] = (vid, float(vt))
         video_fallback.setdefault((gid_s, per_s, ts_s, ev_s), (vid, float(vt)))
 
@@ -598,6 +686,7 @@ def _build_player_pages_cache(url: str, key: str) -> dict[str, Any]:
     with _CACHE_LOCK:
         _CACHE_DATA = data
         _CACHE_TS = time.time()
+    gc.collect()
     return data
 
 
@@ -738,7 +827,7 @@ def skaters_shooting():
     return jsonify({
         "player": player,
         "profile": profile,
-        "events": evts,
+        "events": [e.to_dict() if hasattr(e, "to_dict") else e for e in evts],
         "goalies": goalies,
     })
 

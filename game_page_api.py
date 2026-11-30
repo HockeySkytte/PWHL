@@ -50,7 +50,7 @@ _BUNDLE_CACHE_LOCK = threading.Lock()
 _BUNDLE_CACHE: dict[tuple[int, bool], tuple[float, float, dict[str, Any]]] = {}
 _BUNDLE_TTL_FINAL = 600.0  # 10 min for completed Supabase games
 _BUNDLE_TTL_LIVE = 20.0    # 20 s for live / in-progress games
-_BUNDLE_CACHE_MAX = 150
+_BUNDLE_CACHE_MAX = 30
 
 _PP_STRENGTHS = {"5v4", "5v3", "4v3"}
 _SH_STRENGTHS = {"4v5", "3v5", "3v4"}
