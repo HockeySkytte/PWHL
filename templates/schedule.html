@@ -110,6 +110,40 @@
       main.panel { padding: 1.15rem 1.35rem 1.75rem; }
       .player-title { font-size: 1.55rem; }
     }
+
+    /* Narrow screens / phones: keep only date, logos, status and score.
+       Season and state stay visible in the subtitle and the slicers. */
+    @media (max-width: 700px) {
+      .sch-avatar { width: 48px; height: 48px; }
+      .player-title { font-size: 1.4rem; }
+      .player-meta { font-size: 0.88rem; }
+      .kpi-strip-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .kpi-strip-4 .kpi-tile .kpi-label { white-space: normal; overflow: visible; text-overflow: clip; }
+      .kpi-strip-4 .kpi-tile .kpi-value { font-size: 1.15rem; }
+      .sch-table { min-width: 0; width: 100%; font-size: 0.78rem; }
+      .sch-table thead th, .sch-table tbody td { padding: 0.5rem 0.3rem; }
+      .sch-table th:nth-child(2), .sch-table td:nth-child(2),
+      .sch-table th:nth-child(3), .sch-table td:nth-child(3) { display: none; }
+      .sch-table th:nth-child(4), .sch-table td:nth-child(4),
+      .sch-table th:nth-child(5), .sch-table td:nth-child(5) { text-align: center; }
+      .sch-team { justify-content: center; gap: 0; }
+      /* Keep the name for screen readers, hide it visually. */
+      .sch-team span {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        margin: -1px;
+        padding: 0;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        white-space: nowrap;
+        border: 0;
+      }
+      .sch-team img { width: 30px; height: 30px; }
+      .sch-status { font-size: 0.6rem; padding: 0.12rem 0.4rem; }
+      .sch-table thead th { font-size: 0.6rem; letter-spacing: 0.06em; }
+    }
+
     @media (hover: none) and (pointer: coarse) and (max-width: 600px), (hover: none) and (pointer: coarse) and (max-height: 520px) {
       .tabs { display: none !important; }
       header { padding: 0.75rem 1rem; }
