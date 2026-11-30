@@ -20,6 +20,10 @@ pip-wheel-metadata/
 !start_app.ps1
 !start_app.bat
 !flask_app.py
+!game_page_api.py
+!data_hub_api.py
+!player_pages_api.py
+!line_tool_api.py
 !scraper.py
 !project_summary.py
 !visualizer.py
@@ -48,3 +52,6 @@ pip-wheel-metadata/
 !Data/Play-by-Play/**
 !Data/Lineups/
 !Data/Lineups/**
+!models/
+!models/xg_model.json
+!models/xg_model_coefficients.csv

@@ -7,86 +7,374 @@
   <link rel="icon" type="image/png" sizes="32x32" href="/favicon.png?v=2">
   <link rel="icon" href="/favicon.ico?v=2">
   <link rel="apple-touch-icon" sizes="180x180" href="{{ url_for('static', filename='PWHL_logo.png', v='2') }}">
-  <meta name="theme-color" content="#160A3A">
+  <meta name="theme-color" content="#0B0624">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/pwhl.css') }}?v=6">
   <style>
-    :root { --pwhl-bg-1:#160A3A; --pwhl-bg-2:#251055; --pwhl-bg-3:#3B1E7A; --pwhl-surface:rgba(19,13,46,.75); --pwhl-surface-strong:rgba(25,16,60,.85); --pwhl-border:rgba(142,124,214,.25); --pwhl-accent:#8E7CD6; --pwhl-accent-strong:#B9A7FF; }
-    *{box-sizing:border-box;margin:0;padding:0}
-    body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:linear-gradient(135deg,var(--pwhl-bg-1),var(--pwhl-bg-2) 48%,var(--pwhl-bg-3));color:#fff;min-height:100vh;display:flex;flex-direction:column;}
-    header{display:flex;align-items:center;justify-content:space-between;padding:1rem 2rem;background:var(--pwhl-surface-strong);border-bottom:1px solid var(--pwhl-border);} 
-    header h1{font-size:1.5rem;font-weight:700;display:inline-flex;align-items:center;gap:.75rem;}
-    .tabs{display:flex;background:var(--pwhl-surface-strong);border-bottom:1px solid var(--pwhl-border);} 
-    .tab{background:transparent;color:#d6d3e9;border:none;padding:1rem 2rem;cursor:pointer;border-bottom:3px solid transparent;transition:.2s;font-size:1.05rem;text-decoration:none;display:flex;align-items:center;gap:.4rem;font-weight:600;}
-    .tab:hover{color:#fff;text-decoration:none;}
-    .tab.active{color:var(--pwhl-accent-strong);border-bottom-color:var(--pwhl-accent-strong);text-decoration:none;}
-    main{flex:1;display:flex;flex-direction:column;gap:1rem;padding:0 0 2rem;}
-    /* Match Report filters styling */
-    .slicers-wrapper{background:var(--pwhl-surface-strong);border-bottom:1px solid var(--pwhl-border);padding:.75rem 2rem;display:flex;flex-direction:column;gap:.6rem;}
-    .team-row{display:flex;align-items:flex-end;gap:1rem;flex-wrap:wrap;}
-    .slicers{display:flex;flex-wrap:wrap;gap:1rem;align-items:flex-start;}
-    .content{flex:1;display:flex;flex-direction:column;gap:.75rem;padding:0 2rem;}
-    .filter-group{display:flex;flex-direction:column;margin-bottom:.7rem;}
-    .filter-label{margin-bottom:.4rem;font-weight:600;color:#e2e8f0;font-size:.7rem;letter-spacing:.05em;text-transform:uppercase;}
-    .filter-select{width:170px;background:#4a5568;border:1px solid #718096;border-radius:.375rem;padding:.45rem .6rem;color:#fff;font-size:.7rem;}
-    .dropdown{position:relative;}
-    .dropdown-toggle{position:relative;width:160px;background:#4a5568;border:1px solid #718096;border-radius:.375rem;padding:.45rem .85rem .45rem .6rem;color:#fff;font-size:.7rem;text-align:left;display:flex;justify-content:flex-start;align-items:center;cursor:pointer;-webkit-appearance:none;appearance:none;}
-    .dropdown-toggle:after{content:"";position:absolute;right:.55rem;top:50%;width:0;height:0;pointer-events:none;border-left:5px solid transparent;border-right:5px solid transparent;border-top:6px solid #e5e7eb;opacity:.9;transform:translateY(-50%);transition:.18s ease;}
-    .dropdown.open .dropdown-toggle:after{transform:translateY(-50%) rotate(180deg);} 
-    .dropdown-menu{position:absolute;top:100%;left:0;z-index:40;background:#2d3550;border:1px solid #718096;border-radius:.4rem;padding:.4rem;display:none;flex-direction:column;max-height:260px;overflow:auto;width:230px;box-shadow:0 4px 14px rgba(0,0,0,.5);} .dropdown.open .dropdown-menu{display:flex;}
-    .dropdown-menu .filter-actions{display:flex;justify-content:space-between;align-items:center;gap:.4rem;margin-bottom:.35rem;}
-    .dropdown-menu .filter-actions button{flex:1;background:#4a5568;border:1px solid #718096;color:#e2e8f0;font-size:.55rem;padding:.25rem .4rem;border-radius:.3rem;cursor:pointer;letter-spacing:.04em;}
-    .dropdown-menu .search-box{position:relative;margin-bottom:.35rem;}
-    .dropdown-menu .search-box input{width:100%;background:#394566;border:1px solid #556080;color:#fff;font-size:.6rem;padding:.3rem .5rem;border-radius:.3rem;}
-    .dropdown-menu label{display:flex;align-items:center;gap:.45rem;font-size:.65rem;padding:.28rem .35rem;border-radius:.3rem;cursor:pointer;}
-    .dropdown-menu label:hover{background:rgba(255,255,255,.08);}
-    .table-wrap{background:var(--pwhl-surface);border:1px solid var(--pwhl-border);border-radius:.75rem;overflow:auto;}
-    table{width:100%;border-collapse:separate;border-spacing:0;}
-    #pbpTable{min-width:1600px;}
-      thead th{position:sticky;top:0;background:rgba(25,28,48,.92);backdrop-filter:blur(4px);z-index:5;font-size:.75rem;letter-spacing:.03em;padding:.6rem .8rem;border-bottom:1px solid rgba(255,255,255,.08);white-space:nowrap;}
-      /* Center align body cells to match headers */
-      tbody td{ text-align:center; }
-    tbody td{padding:.55rem .8rem;border-bottom:1px solid rgba(255,255,255,.05);font-size:.8rem;white-space:nowrap;}
-    .actions{display:flex;gap:.5rem;}
-    .btn{background:#394566;color:#fff;border:1px solid #566080;padding:.5rem .9rem;border-radius:.55rem;font-size:.8rem;cursor:pointer;}
-    .btn:hover{background:#445273;}
-    .pager{display:flex;gap:.5rem;align-items:center;margin-top:.5rem;}
-    .pager select{background:#4a5568;border:1px solid #718096;color:#fff;border-radius:.375rem;padding:.35rem .6rem;}
+    /* ===================== Data Hub page (Aurora) ===================== */
+    .container {
+      display: grid;
+      grid-template-columns: 260px 1fr;
+      gap: 0;
+      padding: 0;
+      align-items: stretch;
+      min-height: calc(100vh - 108px);
+    }
+    main.panel { padding: 1.5rem 2.25rem 2.25rem; min-width: 0; }
 
-    /* Mobile top menu + slicers toggle (mobile-only) */
-    .mobile-actions{display:none;align-items:center;gap:.6rem;}
-    .mobile-icon-btn{width:44px;height:44px;border-radius:12px;background:rgba(142,124,214,.85);border:1px solid rgba(255,255,255,.18);color:#0b0b14;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;}
-    .mobile-icon-btn svg{width:22px;height:22px;stroke:#0b0b14;}
-    .mobile-icon-btn.active{outline:2px solid rgba(255,255,255,.95);outline-offset:2px;}
-    .mobile-menu-backdrop{display:none;position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:999;}
-    .mobile-menu-panel{display:none;position:fixed;top:76px;left:1rem;right:1rem;background:var(--pwhl-surface-strong);border:1px solid var(--pwhl-border);border-radius:1rem;overflow:hidden;z-index:1000;}
-    .mobile-menu-list{list-style:none;margin:0;padding:0;}
-    .mobile-menu-list a{display:block;padding:1rem 1rem;color:#fff;text-decoration:none;border-top:1px solid rgba(255,255,255,.08);font-weight:650;font-size:1.1rem;}
-    .mobile-menu-list a:first-child{border-top:none;}
-    .mobile-menu-list a.active{background:rgba(142,124,214,.18);}
-    body.mobile-menu-open .mobile-menu-backdrop{display:block;}
-    body.mobile-menu-open .mobile-menu-panel{display:block;}
-    /* Treat "mobile" as coarse-pointer devices (phones/tablets), regardless of rotation */
-    @media (max-width: 1100px) and (hover: none) and (pointer: coarse) {
-      .tabs{display:none !important;}
-      header{padding:.75rem 1rem;}
-      .mobile-actions{display:flex;}
-      .slicers-wrapper{display:none;}
-      body.mobile-slicers-open .slicers-wrapper{display:flex;}
-      /* Denser slicers: allow 2-up layout */
-      .slicers-wrapper{padding:.55rem .75rem;gap:.6rem;}
-      body.mobile-slicers-open .team-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.6rem;align-items:end;}
-      body.mobile-slicers-open .slicers{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.6rem;align-items:start;}
-      .filter-group{min-width:0;margin-bottom:0;}
-      .filter-select{width:100% !important;}
-      .dropdown-toggle{width:100% !important;}
-      .dropdown-menu{left:0;right:0;width:auto;min-width:0;max-width:none;}
-      .content{padding:0 .75rem;}
-      .actions{padding:0 .75rem !important;}
+    /* Sidebar + More Filters drawer */
+    .filters .dropdown { margin-bottom: 0.75rem; }
+    .filters .logo-section { margin-top: 1.15rem; padding-top: 1.1rem; border-top: 1px solid var(--pwhl-border); text-align: center; }
+    .filters .logo-link img { width: 120px; height: auto; }
+    .filter-hidden { display: none !important; }
+    .more-filters-btn {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+      padding: 0.55rem 0.75rem;
+      margin: 0.35rem 0 0.65rem;
+      border-radius: 0.55rem;
+      border: 1px solid rgba(167, 148, 255, 0.24);
+      background: rgba(20, 11, 56, 0.55);
+      color: var(--ink-body);
+      font-family: inherit;
+      font-size: 0.78rem;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      cursor: pointer;
+      transition: background-color 0.14s ease, border-color 0.14s ease;
+    }
+    .more-filters-btn:hover { background: rgba(142, 124, 214, 0.18); border-color: rgba(185, 167, 255, 0.45); color: #fff; }
+    .more-filters-btn svg { transition: transform 0.16s ease; }
+    .more-filters-btn[aria-expanded="true"] svg { transform: rotate(180deg); }
+    .more-filters-body.hidden { display: none; }
+    .dt-reset-btn {
+      width: 100%;
+      margin-top: 0.35rem;
+      padding: 0.48rem 0.75rem;
+      border-radius: 0.55rem;
+      border: 1px solid rgba(167, 148, 255, 0.28);
+      background: rgba(142, 124, 214, 0.12);
+      color: var(--ink-body);
+      font-family: inherit;
+      font-size: 0.76rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .dt-reset-btn:hover { background: rgba(142, 124, 214, 0.25); color: #fff; }
+
+    /* Header bar matching Report / Skaters / Teams */
+    .player-header {
+      display: flex;
+      align-items: center;
+      gap: 1.15rem;
+    }
+    .data-avatar {
+      width: 96px;
+      height: 96px;
+      border-radius: 0.85rem;
+      background: #140C38;
+      border: 1px solid rgba(167, 148, 255, 0.18);
+      object-fit: contain;
+      padding: 0.45rem;
+      flex: 0 0 auto;
+      box-shadow: var(--shadow-card);
+    }
+    .player-title {
+      font-size: 1.85rem;
+      font-weight: 800;
+      color: #fff;
+      line-height: 1.15;
+      letter-spacing: -0.015em;
+    }
+    .player-meta {
+      color: var(--ink-muted);
+      font-size: 0.98rem;
+      font-style: italic;
+      margin-top: 0.2rem;
+    }
+    .subtabs { margin-top: 0.9rem; }
+
+    /* Tracking Data Hub Banner */
+    .dt-tracking-hero {
+      margin: 1rem 0 0.85rem;
+      background: rgba(15, 8, 44, 0.55);
+      border: 1px solid rgba(167, 148, 255, 0.18);
+      border-radius: 0.9rem;
+      padding: 1.1rem 1.25rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.95rem;
+    }
+    .dt-tracking-hero.hidden { display: none; }
+    .dt-tracking-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 0.85rem 1.25rem;
+    }
+    .dt-tracking-copy h2 {
+      margin: 0;
+      font-size: 1.08rem;
+      font-weight: 800;
+      color: #fff;
+    }
+    .dt-tracking-copy p {
+      margin: 0.3rem 0 0;
+      font-size: 0.84rem;
+      color: var(--ink-muted);
+      line-height: 1.45;
+      max-width: 720px;
+    }
+    .dt-drive-btn {
+      appearance: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.5rem;
+      padding: 0.6rem 1.15rem;
+      border-radius: 999px;
+      border: 1px solid rgba(107, 180, 245, 0.5);
+      background: linear-gradient(135deg, #2563EB 0%, #4F46E5 100%);
+      color: #fff;
+      font-family: inherit;
+      font-size: 0.82rem;
+      font-weight: 750;
+      text-decoration: none;
+      box-shadow: 0 10px 24px -10px rgba(79, 70, 229, 0.78);
+      transition: transform 0.14s ease, filter 0.14s ease;
+    }
+    .dt-drive-btn:hover { transform: translateY(-1px); filter: brightness(1.1); color: #fff; }
+    .dt-quick-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      align-items: center;
+    }
+    .dt-quick-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      padding: 0.36rem 0.78rem;
+      border-radius: 999px;
+      background: rgba(20, 11, 56, 0.75);
+      border: 1px solid rgba(167, 148, 255, 0.24);
+      color: var(--ink-body);
+      font-size: 0.76rem;
+      font-weight: 650;
+      text-decoration: none;
+      transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+    }
+    .dt-quick-link:hover {
+      background: rgba(107, 180, 245, 0.18);
+      border-color: rgba(107, 180, 245, 0.45);
+      color: #fff;
+    }
+    .dt-schema-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 0.75rem;
+    }
+    @media (max-width: 960px) { .dt-schema-grid { grid-template-columns: 1fr; } }
+    .dt-schema-card {
+      background: rgba(12, 6, 38, 0.5);
+      border: 1px solid rgba(167, 148, 255, 0.12);
+      border-radius: 0.7rem;
+      padding: 0.7rem 0.85rem;
+    }
+    .dt-schema-card h3 {
+      margin: 0 0 0.3rem;
+      font-size: 0.76rem;
+      font-weight: 800;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      color: #6BB4F5;
+    }
+    .dt-schema-card code {
+      display: block;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.72rem;
+      line-height: 1.45;
+      color: var(--ink-muted);
+      word-break: break-word;
+    }
+
+    /* Toolbar, Data Table & Pager */
+    .dt-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 0.75rem 1rem;
+      margin: 0.95rem 0 0.75rem;
+    }
+    .dt-toolbar-left {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      flex-wrap: wrap;
+    }
+    .dt-summary-text {
+      font-size: 0.82rem;
+      color: var(--ink-body);
+      font-weight: 650;
+      font-variant-numeric: tabular-nums;
+    }
+    .dt-hint-pill {
+      font-size: 0.74rem;
+      color: var(--ink-faint);
+      font-weight: 600;
+    }
+    .dt-toolbar-right {
+      display: flex;
+      align-items: center;
+      gap: 0.6rem;
+      flex-wrap: wrap;
+    }
+    .dt-pagesize {
+      font-size: 0.78rem;
+      padding: 0.38rem 0.65rem;
+      border-radius: 999px;
+      background-color: rgba(20, 11, 56, 0.78);
+      border: 1px solid rgba(167, 148, 255, 0.28);
+      color: #fff;
+    }
+    .dt-export-btn {
+      appearance: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.42rem;
+      background: linear-gradient(135deg, #7A5CFF 0%, #9E82FF 100%);
+      border: 1px solid rgba(205, 190, 255, 0.4);
+      color: #fff;
+      border-radius: 999px;
+      padding: 0.45rem 0.95rem;
+      font-family: inherit;
+      font-size: 0.78rem;
+      font-weight: 750;
+      cursor: pointer;
+      box-shadow: 0 6px 18px -8px rgba(122, 92, 255, 0.72);
+      transition: transform 0.14s ease, filter 0.14s ease;
+    }
+    .dt-export-btn:hover:not(:disabled) { transform: translateY(-1px); filter: brightness(1.08); }
+    .dt-export-btn:disabled { opacity: 0.45; cursor: not-allowed; box-shadow: none; }
+
+    .table-scroll {
+      position: relative;
+      overflow: auto;
+      max-height: 66vh;
+      border-radius: 0.7rem;
+      border: 1px solid rgba(167, 148, 255, 0.12);
+      background: rgba(12, 6, 38, 0.36);
+    }
+    #dataTable {
+      width: max-content;
+      min-width: 100%;
+      border-collapse: separate;
+      border-spacing: 0;
+      font-size: 0.8rem;
+      font-variant-numeric: tabular-nums;
+    }
+    #dataTable thead th {
+      position: sticky;
+      top: 0;
+      z-index: 10;
+      background: #170F45;
+      cursor: pointer;
+      user-select: none;
+      white-space: nowrap;
+    }
+    #dataTable thead th:hover { color: #fff; background: #1E1459; }
+    #dataTable tbody td { white-space: nowrap; max-width: 340px; overflow: hidden; text-overflow: ellipsis; }
+    #dataTable tbody td.dt-wrap { white-space: normal; min-width: 190px; max-width: 280px; }
+
+    .dt-badge-tracked {
+      display: inline-block;
+      padding: 0.16rem 0.5rem;
+      border-radius: 999px;
+      font-size: 0.7rem;
+      font-weight: 750;
+      background: rgba(107, 180, 245, 0.16);
+      border: 1px solid rgba(107, 180, 245, 0.42);
+      color: #6BB4F5;
+    }
+    .dt-badge-no {
+      color: var(--ink-faint);
+      font-size: 0.74rem;
+    }
+    .dt-watch-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.28rem;
+      padding: 0.16rem 0.55rem;
+      border-radius: 999px;
+      background: rgba(220, 38, 38, 0.18);
+      border: 1px solid rgba(248, 113, 113, 0.42);
+      color: #FCA5A5;
+      font-size: 0.72rem;
+      font-weight: 700;
+      text-decoration: none;
+    }
+    .dt-watch-link:hover { background: rgba(220, 38, 38, 0.34); color: #fff; }
+
+    .dt-pager {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 0.75rem;
+      margin-top: 0.8rem;
+    }
+    .dt-pager.hidden { display: none; }
+    .dt-pager-btns {
+      display: flex;
+      align-items: center;
+      gap: 0.4rem;
+      flex-wrap: wrap;
+    }
+    .dt-pbtn {
+      appearance: none;
+      padding: 0.38rem 0.78rem;
+      border-radius: 999px;
+      border: 1px solid rgba(167, 148, 255, 0.24);
+      background: rgba(20, 11, 56, 0.72);
+      color: var(--ink-body);
+      font-family: inherit;
+      font-size: 0.76rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .dt-pbtn:hover:not(:disabled) { background: rgba(142, 124, 214, 0.25); color: #fff; }
+    .dt-pbtn:disabled { opacity: 0.38; cursor: not-allowed; }
+    .dt-page-jump {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.45rem;
+      font-size: 0.78rem;
+      color: var(--ink-muted);
+      font-weight: 600;
+    }
+    .dt-page-jump select { font-size: 0.76rem; padding: 0.32rem 0.55rem; }
+
+    @media (hover: none) and (pointer: coarse) and (max-width: 600px), (hover: none) and (pointer: coarse) and (max-height: 520px) {
+      .tabs { display: none !important; }
+      header { padding: 0.75rem 1rem; }
+      .mobile-actions { display: flex; }
+      .container { display: flex; flex-direction: column; gap: 0.85rem; padding: 0.65rem 0; }
+      aside.panel.filters { display: none; }
+      body.mobile-slicers-open aside.panel.filters { display: block; }
+      main.panel { padding: 0.85rem 1rem 1.5rem; }
     }
   </style>
 </head>
 <body>
   <header>
-    <h1><img src="{{ url_for('static', filename='PWHL_logo.png') }}" alt="PWHL" style="height:28px;width:auto;"> <span>Data Export</span></h1>
+    <div class="brand"><img src="/static/PWHL_logo.png" alt="PWHL" style="height:28px;width:auto;"> <span>PWHL Analytics</span></div>
     <div class="mobile-actions" aria-label="Mobile controls">
       <button class="mobile-icon-btn" id="mobileMenuBtn" type="button" aria-label="Menu" aria-expanded="false">
         <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -101,7 +389,6 @@
     </div>
   </header>
 
-  <!-- Mobile menu overlay (mobile-only via CSS) -->
   <div class="mobile-menu-backdrop" id="mobileBackdrop" aria-hidden="true"></div>
   <nav class="mobile-menu-panel" id="mobileMenuPanel" aria-label="Menu" aria-hidden="true">
     <ul class="mobile-menu-list">
@@ -109,24 +396,23 @@
       <li><a href="/report">Report</a></li>
       <li><a href="/skaters">Skaters</a></li>
       <li><a href="/goalies">Goalies</a></li>
+      <li><a href="/line-tool">Line Tool</a></li>
       <li><a href="/teams">Teams</a></li>
       <li><a class="active" href="/data">Data</a></li>
       <li><a href="/coffee">Buy me a coffee</a></li>
     </ul>
   </nav>
+
   <div class="tabs">
-    <a class="tab" href="/">📅 Schedule</a>
-    <a class="tab" href="/report">📊 Report</a>
-    <a class="tab" href="/skaters">🏒 Skaters</a>
+    <a class="tab" href="/"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex:none"><rect x="3" y="4" width="18" height="17" rx="2"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="3" y1="9.5" x2="21" y2="9.5"/></svg> Schedule</a>
+    <a class="tab" href="/report"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex:none"><line x1="6" y1="20" x2="6" y2="14"/><line x1="12" y1="20" x2="12" y2="8"/><line x1="18" y1="20" x2="18" y2="4"/></svg> Report</a>
+    <a class="tab" href="/skaters"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex:none"><path d="M4 21h2.5C9 21 11 18 12 14l1.5-5"/><path d="M14.5 5.5 17 8"/><circle cx="18.5" cy="16.5" r="2.4"/></svg> Skaters</a>
     <a class="tab" href="/goalies" aria-label="Goalies">
-      <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" focusable="false" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-        <!-- Helmet outline -->
+      <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
         <path d="M12 3c4.4 0 7.8 2.6 7.8 7.2 0 6-4.2 11-7.8 11.3C8.4 21.2 4.2 16.2 4.2 10.2 4.2 5.6 7.6 3 12 3z"/>
         <path d="M7.2 10.4c.1-3 2.1-5 4.8-5s4.7 2 4.8 5"/>
-        <!-- Forehead pads -->
         <path d="M9 4.7h6"/>
         <path d="M8.1 6.2h1.4M14.5 6.2h1.4"/>
-        <!-- Cage -->
         <path d="M8 11.2c1.2 1 2.7 1.6 4 1.6s2.8-.6 4-1.6"/>
         <path d="M8.2 13.1h7.6"/>
         <path d="M9.1 15h5.8"/>
@@ -136,193 +422,799 @@
       </svg>
       Goalies
     </a>
-    <a class="tab" href="/teams">🏟️ Teams</a>
-    <a class="tab active" href="/data">🗂️ Data</a>
-    <a class="tab" href="/coffee">☕ Buy me a coffee</a>
+    <a class="tab" href="/line-tool"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex:none"><circle cx="6" cy="7" r="2.2"/><circle cx="12" cy="5.5" r="2.2"/><circle cx="18" cy="7" r="2.2"/><circle cx="8.5" cy="17" r="2.2"/><circle cx="15.5" cy="17" r="2.2"/><path d="M7.8 8.6 10.5 15.2M16.2 8.6 13.5 15.2M8.2 7h1.6M14.2 7h1.6"/></svg> Line Tool</a>
+    <a class="tab" href="/teams"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex:none"><path d="M8 4h8v5a4 4 0 0 1-8 0z"/><path d="M8 5H5a2.5 2.5 0 0 0 2.5 2.5H8"/><path d="M16 5h3a2.5 2.5 0 0 1-2.5 2.5H16"/><line x1="12" y1="13" x2="12" y2="17"/><line x1="9" y1="20" x2="15" y2="20"/></svg> Teams</a>
+    <a class="tab active" href="/data"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex:none"><ellipse cx="12" cy="5.5" rx="7.5" ry="2.5"/><path d="M4.5 5.5V18.5c0 1.4 3.4 2.5 7.5 2.5s7.5-1.1 7.5-2.5V5.5"/><path d="M4.5 12c0 1.4 3.4 2.5 7.5 2.5s7.5-1.1 7.5-2.5"/></svg> Data</a>
+    <a class="tab" href="/coffee"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex:none"><path d="M17 9h1.5a2.5 2.5 0 0 1 0 5H17"/><path d="M3 9h14v5a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5z"/><line x1="6.5" y1="3.5" x2="6.5" y2="6"/><line x1="10" y1="3.5" x2="10" y2="6"/><line x1="13.5" y1="3.5" x2="13.5" y2="6"/></svg> Buy me a coffee</a>
   </div>
-  <main>
-    <div class="slicers-wrapper" id="slicersWrapper">
-      <div class="team-row" style="align-items:flex-end;">
-      <div class="filter-group">
+
+  <div class="container">
+    <aside class="panel filters">
+      <div class="filter-group" data-datasets="pbp,shifts,players,schedule,tracking">
         <label class="filter-label" for="teamSelect">Team</label>
-        <select class="filter-select" id="teamSelect" style="width:170px;"></select>
+        <select id="teamSelect"><option value="All">All Teams</option></select>
       </div>
-      <div class="filter-group">
-        <label class="filter-label" for="dateFrom">Date From</label>
-        <input id="dateFrom" type="date" class="filter-select" />
+
+      <div class="filter-group" data-datasets="pbp,players,schedule">
+        <label class="filter-label" for="seasonSelect">Season</label>
+        <select id="seasonSelect">
+          <option value="2025/2026" selected>2025/2026</option>
+        </select>
       </div>
-      <div class="filter-group">
-        <label class="filter-label" for="dateTo">Date To</label>
-        <input id="dateTo" type="date" class="filter-select" />
+
+      <div class="filter-group" data-datasets="pbp,shifts,schedule,tracking">
+        <label class="filter-label" for="seasonStateSelect">Season State</label>
+        <select id="seasonStateSelect">
+          <option value="all" selected>All Games</option>
+          <option value="Regular Season">Regular Season</option>
+          <option value="Playoffs">Playoffs</option>
+        </select>
       </div>
-        <div class="filter-group" data-filter="seasons">
-          <label class="filter-label">Season</label>
-          <div class="dropdown" id="seasonsDropdown"><button class="dropdown-toggle" type="button">Select Seasons</button><div class="dropdown-menu" id="seasonsMenu"></div></div>
-        </div>
-        <div class="filter-group" data-filter="season_states">
-          <label class="filter-label">Season State</label>
-          <div class="dropdown" id="season_statesDropdown"><button class="dropdown-toggle" type="button">Select States</button><div class="dropdown-menu" id="season_statesMenu"></div></div>
+
+      <div class="filter-group" data-datasets="pbp,shifts">
+        <label class="filter-label" for="strengthStateSelect">Strength State</label>
+        <select id="strengthStateSelect">
+          <option value="all" selected>All Strengths</option>
+          <option value="5v5">5v5</option>
+          <option value="PP">PP (5v4 / 5v3 / 4v3)</option>
+          <option value="SH">SH (4v5 / 3v5 / 3v4)</option>
+          <option value="Other">Other (4v4 / 3v3 / EN)</option>
+        </select>
+      </div>
+
+      <div class="filter-group filter-hidden" data-datasets="players">
+        <label class="filter-label" for="positionSelect">Position</label>
+        <select id="positionSelect">
+          <option value="All" selected>All Positions</option>
+        </select>
+      </div>
+
+      <div class="filter-group filter-hidden" data-datasets="schedule">
+        <label class="filter-label" for="statusSelect">Game Status</label>
+        <select id="statusSelect">
+          <option value="All" selected>All Statuses</option>
+        </select>
+      </div>
+
+      <div class="filter-group filter-hidden" data-datasets="schedule">
+        <label class="filter-label" for="trackedSelect">Tracking Coverage</label>
+        <select id="trackedSelect">
+          <option value="All" selected>All Games</option>
+          <option value="Yes">Tracked Only</option>
+          <option value="No">Untracked Only</option>
+        </select>
+      </div>
+
+      <div class="filter-group" data-filter="games" data-datasets="pbp,shifts,tracking">
+        <label class="filter-label">Games</label>
+        <div class="dropdown" id="gamesDropdown">
+          <button class="dropdown-toggle" type="button">Select Games</button>
+          <div class="dropdown-menu" id="gamesMenu"></div>
         </div>
       </div>
-      <div class="slicers">
-        <div class="filter-group" data-filter="games">
-          <label class="filter-label">Games</label>
-          <div class="dropdown" id="gamesDropdown"><button class="dropdown-toggle" type="button">Select Games</button><div class="dropdown-menu" id="gamesMenu"></div></div>
-        </div>
-        <div class="filter-group" data-filter="players">
-          <label class="filter-label">Player</label>
-          <div class="dropdown" id="playersDropdown"><button class="dropdown-toggle" type="button">Select Players</button><div class="dropdown-menu" id="playersMenu"></div></div>
-        </div>
-        <div class="filter-group" data-filter="opponents">
+
+      <div class="filter-group" data-datasets="pbp,shifts,players,schedule,tracking">
+        <label class="filter-label" for="sidebarSearch">Search</label>
+        <input id="sidebarSearch" type="text" placeholder="Player, team, venue..." autocomplete="off" />
+      </div>
+
+      <button type="button" class="more-filters-btn" id="moreFiltersToggle" data-datasets="pbp,shifts,schedule,tracking" aria-expanded="false" aria-controls="moreFiltersBody">
+        <span>More Filters</span>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+      </button>
+
+      <div id="moreFiltersBody" class="more-filters-body hidden" data-datasets="pbp,shifts,schedule,tracking">
+        <div class="filter-group" data-filter="opponents" data-datasets="pbp,shifts,schedule,tracking">
           <label class="filter-label">Against Team</label>
-          <div class="dropdown" id="opponentsDropdown"><button class="dropdown-toggle" type="button">Select Teams</button><div class="dropdown-menu" id="opponentsMenu"></div></div>
+          <div class="dropdown" id="opponentsDropdown">
+            <button class="dropdown-toggle" type="button">Select Teams</button>
+            <div class="dropdown-menu" id="opponentsMenu"></div>
+          </div>
         </div>
-        <div class="filter-group" data-filter="periods">
+        <div class="filter-group" data-filter="periods" data-datasets="pbp,shifts">
           <label class="filter-label">Period</label>
-          <div class="dropdown" id="periodsDropdown"><button class="dropdown-toggle" type="button">Select Periods</button><div class="dropdown-menu" id="periodsMenu"></div></div>
+          <div class="dropdown" id="periodsDropdown">
+            <button class="dropdown-toggle" type="button">Select Periods</button>
+            <div class="dropdown-menu" id="periodsMenu"></div>
+          </div>
         </div>
-        <div class="filter-group" data-filter="events">
+        <div class="filter-group" data-filter="events" data-datasets="pbp">
           <label class="filter-label">Event</label>
-          <div class="dropdown" id="eventsDropdown"><button class="dropdown-toggle" type="button">Select Events</button><div class="dropdown-menu" id="eventsMenu"></div></div>
+          <div class="dropdown" id="eventsDropdown">
+            <button class="dropdown-toggle" type="button">Select Events</button>
+            <div class="dropdown-menu" id="eventsMenu"></div>
+          </div>
         </div>
-        <div class="filter-group" data-filter="strengths">
-          <label class="filter-label">Strength</label>
-          <div class="dropdown" id="strengthsDropdown"><button class="dropdown-toggle" type="button">Select Strengths</button><div class="dropdown-menu" id="strengthsMenu"></div></div>
+        <div class="filter-group" data-filter="players" data-datasets="pbp,shifts">
+          <label class="filter-label">Player</label>
+          <div class="dropdown" id="playersDropdown">
+            <button class="dropdown-toggle" type="button">Select Players</button>
+            <div class="dropdown-menu" id="playersMenu"></div>
+          </div>
         </div>
-        <div class="filter-group" data-filter="goalies">
+        <div class="filter-group" data-filter="goalies" data-datasets="pbp,shifts">
           <label class="filter-label">Goalie</label>
-          <div class="dropdown" id="goaliesDropdown"><button class="dropdown-toggle" type="button">Select Goalies</button><div class="dropdown-menu" id="goaliesMenu"></div></div>
+          <div class="dropdown" id="goaliesDropdown">
+            <button class="dropdown-toggle" type="button">Select Goalies</button>
+            <div class="dropdown-menu" id="goaliesMenu"></div>
+          </div>
         </div>
-        <div class="filter-group" data-filter="onice">
+        <div class="filter-group" data-filter="onice" data-datasets="pbp">
           <label class="filter-label">On-Ice</label>
-          <div class="dropdown" id="oniceDropdown"><button class="dropdown-toggle" type="button">Select Players</button><div class="dropdown-menu" id="oniceMenu"></div></div>
+          <div class="dropdown" id="oniceDropdown">
+            <button class="dropdown-toggle" type="button">Select Players</button>
+            <div class="dropdown-menu" id="oniceMenu"></div>
+          </div>
+        </div>
+        <div class="filter-group" data-datasets="pbp,shifts,schedule,tracking">
+          <label class="filter-label" for="dateFrom">Date From</label>
+          <input id="dateFrom" type="date" />
+        </div>
+        <div class="filter-group" data-datasets="pbp,shifts,schedule,tracking">
+          <label class="filter-label" for="dateTo">Date To</label>
+          <input id="dateTo" type="date" />
         </div>
       </div>
-    </div>
-    <div class="actions" style="padding:0 2rem;">
-      <button class="btn" id="loadBtn">Load Rows</button>
-      <button class="btn" id="exportBtn">Export CSV</button>
-    </div>
-    <div class="content">
-      <div class="table-wrap">
-        <table id="pbpTable">
-          <thead><tr id="pbpHeader"></tr></thead>
-          <tbody id="pbpBody"><tr><td style="padding:.9rem;">Use filters and click Load Rows…</td></tr></tbody>
+
+      <button type="button" class="dt-reset-btn" id="resetDataFilters">Reset Filters</button>
+
+      <div class="logo-section">
+        <a href="https://hockey-statistics.com/" target="_blank" rel="noopener noreferrer" class="logo-link">
+          <img src="{{ url_for('static', filename='Logo.png') }}" alt="Hockey Statistics Logo">
+        </a>
+        <div class="logo-attribution">App by HockeySkytte</div>
+      </div>
+    </aside>
+
+    <main class="panel">
+      <div class="player-header">
+        <img id="dataTeamLogo" class="data-avatar" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="PWHL" style="visibility:hidden;">
+        <div>
+          <div id="dataTitle" class="player-title">Play-by-Play Data</div>
+          <div id="dataSubtitle" class="player-meta">Loading PWHL datasets…</div>
+        </div>
+      </div>
+
+      <div class="subtabs" id="datasetTabs" role="tablist" aria-label="Datasets">
+        <button class="subtab active" type="button" data-dataset="pbp" role="tab" aria-selected="true">Play-by-Play</button>
+        <button class="subtab" type="button" data-dataset="shifts" role="tab" aria-selected="false">Shifts</button>
+        <button class="subtab" type="button" data-dataset="players" role="tab" aria-selected="false">Players</button>
+        <button class="subtab" type="button" data-dataset="schedule" role="tab" aria-selected="false">Schedule</button>
+        <button class="subtab" type="button" data-dataset="tracking" role="tab" aria-selected="false">Tracking Data</button>
+      </div>
+
+      <!-- Public Google Drive Optical Tracking Data Hub (shown on Tracking Data tab) -->
+      <section id="trackingHero" class="dt-tracking-hero hidden" aria-label="Google Drive Tracking Data">
+        <div class="dt-tracking-top">
+          <div class="dt-tracking-copy">
+            <h2>PWHL 2025–2026 Optical Tracking Data (30 fps CSVs)</h2>
+            <p>Full player XY coordinates, velocities, zones, and 30 fps puck trajectories across all 133 games of the 2025–2026 season (Regular Season + Playoffs), publicly shared on Google Drive alongside <code>games_index.csv</code> and schema docs.</p>
+          </div>
+          <a id="driveMainLink" class="dt-drive-btn" href="https://drive.google.com/drive/folders/1T8yxdY2glMcuR4FleUIAdXyjhSKpxypm" target="_blank" rel="noopener noreferrer">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+            <span>Open Tracking Data in Google Drive</span>
+          </a>
+        </div>
+
+        <div class="kpi-strip kpi-strip-4" style="margin:0;max-width:none;">
+          <div class="kpi-tile"><div class="kpi-label">Tracked Games</div><div class="kpi-value good">133</div></div>
+          <div class="kpi-tile"><div class="kpi-label">Player Positions</div><div class="kpi-value">7.51 GB</div></div>
+          <div class="kpi-tile"><div class="kpi-label">Puck 30 fps</div><div class="kpi-value">0.61 GB</div></div>
+          <div class="kpi-tile"><div class="kpi-label">Coordinates</div><div class="kpi-value">200 × 85 ft</div></div>
+        </div>
+
+        <div id="driveQuickLinks" class="dt-quick-links"></div>
+        <div id="driveSchemas" class="dt-schema-grid"></div>
+      </section>
+
+      <!-- Toolbar + Data Table + Pagination -->
+      <div class="dt-toolbar">
+        <div class="dt-toolbar-left">
+          <span id="dtCountSummary" class="dt-summary-text">—</span>
+          <span id="dtHint" class="dt-hint-pill">Click column headers to sort</span>
+        </div>
+        <div class="dt-toolbar-right">
+          <label style="display:inline-flex;align-items:center;gap:0.4rem;font-size:0.78rem;color:var(--ink-muted);font-weight:600;">
+            Rows
+            <select id="pageSizeSelect" class="dt-pagesize" aria-label="Rows per page">
+              <option value="50">50</option>
+              <option value="100" selected>100</option>
+              <option value="250">250</option>
+            </select>
+          </label>
+          <button id="exportCsvBtn" type="button" class="dt-export-btn">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            <span>Export Filtered CSV</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="table-scroll">
+        <table id="dataTable">
+          <thead><tr id="dataHeader"></tr></thead>
+          <tbody id="dataBody"><tr><td style="padding:1rem;color:var(--ink-faint);">Loading dataset…</td></tr></tbody>
         </table>
       </div>
-      <div class="pager" id="pager" style="display:none;">
-        <button class="btn" id="prevPageBtn">Prev 100</button>
-        <button class="btn" id="nextPageBtn">Next 100</button>
-        <span id="pbpCountNote" style="font-size:.8rem;color:#b7b3cf;opacity:.9;"></span>
-        <label style="margin-left:.5rem;font-size:.8rem;">Page
-          <select id="pageSelect"></select>
-        </label>
+
+      <div id="dtPager" class="dt-pager hidden">
+        <div class="dt-pager-btns">
+          <button type="button" class="dt-pbtn" id="pgFirst">First</button>
+          <button type="button" class="dt-pbtn" id="pgPrev">Prev</button>
+          <button type="button" class="dt-pbtn" id="pgNext">Next</button>
+          <button type="button" class="dt-pbtn" id="pgLast">Last</button>
+        </div>
+        <div class="dt-page-jump">
+          <span>Page</span>
+          <select id="pgSelect" aria-label="Jump to page"></select>
+          <span id="pgTotalPages">of 1</span>
+        </div>
       </div>
-      <div style="font-size:.75rem;color:#b7b3cf;opacity:.9;">Tip: Team filter includes games where the selected team played (for or against).</div>
-    </div>
-  </main>
+    </main>
+  </div>
+
   <script>
-    const multiIds=['seasons','season_states','games','players','opponents','periods','events','strengths','goalies','onice'];
-    function toggleDropdown(drop){ document.querySelectorAll('.dropdown').forEach(d=>{ if(d!==drop) d.classList.remove('open');}); drop.classList.toggle('open'); }
-    document.addEventListener('click',e=>{ const t=e.target.closest('.dropdown-toggle'); if(t){ toggleDropdown(t.parentElement); }});
-    document.addEventListener('click',e=>{ if(!e.target.closest('.dropdown')) document.querySelectorAll('.dropdown').forEach(d=>d.classList.remove('open')); });
-    function getMultiValues(id){ return Array.from(document.querySelectorAll(`#${id}Menu input:checked`)).map(i=>i.value); }
-    function prettyFilterName(id){ const map={ season_states:'Season State' }; if(map[id]) return map[id]; const s=id.replace(/_/g,' '); return s.charAt(0).toUpperCase()+s.slice(1); }
-    function updateButtonLabel(id){ const selected=getMultiValues(id); const btn=document.querySelector(`#${id}Dropdown .dropdown-toggle`); if(!btn) return; if(selected.length===0){ btn.textContent=`Select ${prettyFilterName(id)}`; } else if(selected.length===1){ btn.textContent=selected[0]; } else { btn.textContent=`${selected.length} selected`; } }
-    function buildMenu(id, items){ const menu=document.getElementById(id+'Menu'); if(!menu) return; menu.innerHTML='';
-      const searchWrap=document.createElement('div'); searchWrap.className='search-box'; const search=document.createElement('input'); search.type='text'; search.placeholder='Search...'; searchWrap.appendChild(search); menu.appendChild(searchWrap);
-      const actions=document.createElement('div'); actions.className='filter-actions'; const btnAll=document.createElement('button'); btnAll.type='button'; btnAll.textContent='All'; const btnNone=document.createElement('button'); btnNone.type='button'; btnNone.textContent='None'; actions.appendChild(btnAll); actions.appendChild(btnNone); menu.appendChild(actions);
-      const listWrap=document.createElement('div'); listWrap.className='option-list'; menu.appendChild(listWrap);
-      function render(filter=''){ listWrap.innerHTML=''; (items||[]).filter(v=>{ const labelTxt=(v.label||v).toLowerCase(); return !filter || labelTxt.includes(filter.toLowerCase()); }).forEach(v=>{ const label=document.createElement('label'); const cb=document.createElement('input'); cb.type='checkbox'; cb.value=v.value||v; label.appendChild(cb); const span=document.createElement('span'); span.textContent=v.label||v; label.appendChild(span); label.addEventListener('click',()=>{ setTimeout(()=>{ updateSelectionState(id); },0); }); listWrap.appendChild(label); }); restoreChecks(id); }
-      search.addEventListener('input',()=>render(search.value));
-      btnAll.addEventListener('click',()=>{ listWrap.querySelectorAll('input[type=checkbox]').forEach(cb=>cb.checked=true); updateSelectionState(id); });
-      btnNone.addEventListener('click',()=>{ listWrap.querySelectorAll('input[type=checkbox]').forEach(cb=>cb.checked=false); updateSelectionState(id); });
-      render(); }
-    function restoreChecks(id){ /* no persistence for now */ }
-    function updateSelectionState(id){ updateButtonLabel(id); if(id!=='games'){ refreshGames(); } }
+  (() => {
+    const STORE_KEY = 'pwhl_data_hub_v1';
+    const DATASET_META = {
+      pbp:      { title: 'Play-by-Play Data', hint: 'All PWHL game events (shots, goals, blocks, misses, penalties)' },
+      shifts:   { title: 'Shifts Data', hint: 'Tracked 2025/2026 shift intervals with on-ice skaters & strength' },
+      players:  { title: 'Players & Rosters', hint: 'Season GP (TOI > 0 games) & total time on ice' },
+      schedule: { title: 'Game Schedule', hint: 'All PWHL seasons with game results & tracking coverage' },
+      tracking: { title: 'Tracking Data Index', hint: '133 tracked 2025/2026 games · CSV files hosted on Google Drive' },
+    };
+    const multiIds = ['games', 'opponents', 'periods', 'events', 'players', 'goalies', 'onice'];
 
-    async function populateTeams(){ try{ const r=await fetch('/api/report/teams'); if(!r.ok) return; const data=await r.json(); const sel=document.getElementById('teamSelect'); sel.innerHTML=''; const optAll=document.createElement('option'); optAll.value='All'; optAll.textContent='All'; sel.appendChild(optAll); (data.teams||[]).forEach(t=>{const o=document.createElement('option');o.value=t;o.textContent=t;sel.appendChild(o);}); }catch(e){} }
-    async function populateFilters(){
-      try{
-        const r=await fetch('/api/report/filters'); if(!r.ok) return; const data=await r.json();
-        buildMenu('seasons', data.seasons||[]);
-        let states = data.season_states||data.states||[];
-        if(!states || states.length===0){ states = ['Regular Season','Playoffs']; }
-        buildMenu('season_states', states);
-        buildMenu('games', []);
-        buildMenu('players', data.players||[]);
-        buildMenu('opponents', data.opponents||[]);
-        buildMenu('periods', data.periods||[]);
-        buildMenu('events', data.events||[]);
-        buildMenu('strengths', data.strengths||[]);
-        buildMenu('goalies', data.goalies||[]);
-        buildMenu('onice', data.onice||[]);
-        multiIds.forEach(updateButtonLabel);
-        refreshGames();
-      }catch(e){}
+    let activeDataset = 'pbp';
+    let currentPage = 1;
+    let totalPages = 1;
+    let sortBy = '';
+    let sortDir = 'desc';
+    let teamLogos = {};
+    let trackingMeta = null;
+    let querySeq = 0;
+    let searchTimer = null;
+
+    function loadSaved() {
+      try { return JSON.parse(localStorage.getItem(STORE_KEY) || '{}'); } catch (_) { return {}; }
     }
-    async function refreshGames(){ const params=new URLSearchParams(); ['players','opponents','periods','events','strengths','goalies','seasons','season_states','onice'].forEach(id=>{ getMultiValues(id).forEach(v=>params.append(id,v)); }); const df=document.getElementById('dateFrom').value||''; const dt=document.getElementById('dateTo').value||''; if(df) params.set('date_from',df); if(dt) params.set('date_to',dt); const team=document.getElementById('teamSelect').value; if(team) params.set('team',team); const r=await fetch('/api/report/games?'+params.toString()); if(!r.ok) return; const data=await r.json(); buildMenu('games', data.games||[]); updateButtonLabel('games'); }
+    function saveState() {
+      try {
+        localStorage.setItem(STORE_KEY, JSON.stringify({ dataset: activeDataset }));
+      } catch (_) {}
+    }
 
-    async function fetchPBP(){ const team=document.getElementById('teamSelect').value||'All'; const df=document.getElementById('dateFrom').value||''; const dt=document.getElementById('dateTo').value||''; const params=new URLSearchParams({team, date_from:df, date_to:dt}); multiIds.forEach(id=>{ getMultiValues(id).forEach(v=>params.append(id, v)); }); const r=await fetch('/api/data/pbp?'+params.toString()); if(!r.ok) return; const data=await r.json(); renderRows(data.rows||[]); }
+    function getMultiValues(id) {
+      return Array.from(document.querySelectorAll(`#${id}Menu input:checked`)).map(i => i.value);
+    }
 
-    const COLS=[{key:'date', label:'Date'},{key:'game_id',label:'GameID'},{key:'season',label:'Season'},{key:'state',label:'State'},{key:'period',label:'Period'},{key:'timestamp',label:'Time'},{key:'strength',label:'Strength'},{key:'score_state',label:'Score State'},{key:'event',label:'Event'},{key:'team_for',label:'Team For'},{key:'team_against',label:'Team Against'},{key:'shooter',label:'Player 1'},{key:'assist1',label:'Player 2'},{key:'assist2',label:'Player 3'},{key:'goalie',label:'Goalie'},{key:'x',label:'x'},{key:'y',label:'y'},{key:'xG',label:'xG'},{key:'on_ice_home',label:'Home On-Ice'},{key:'on_ice_away',label:'Away On-Ice'}];
-    function updatePaginationUI(){ const rows=window._pbpRows||[]; const pager=document.getElementById('pager'); const note=document.getElementById('pbpCountNote'); const sel=document.getElementById('pageSelect'); if(!rows.length){ pager.style.display='none'; if(note) note.textContent=''; return; } const perPage=100; const totalPages=Math.max(1, Math.ceil(rows.length/perPage)); window._pbpPageIndex = Math.min(window._pbpPageIndex||0, totalPages-1); const pageIndex=window._pbpPageIndex; pager.style.display='flex'; if(note){ const start=pageIndex*perPage+1; const end=Math.min((pageIndex+1)*perPage, rows.length); note.textContent = `Showing ${start}-${end} of ${rows.length}`; } sel.innerHTML=''; for(let i=0;i<totalPages;i++){ const opt=document.createElement('option'); opt.value=String(i); opt.textContent=String(i+1); if(i===pageIndex) opt.selected=true; sel.appendChild(opt); } }
-    function goToPage(idx){ window._pbpPageIndex = Math.max(0, idx); renderRows(window._pbpRows||[]); }
-    function renderRows(rows){ const thead=document.getElementById('pbpHeader'); const tbody=document.getElementById('pbpBody'); thead.innerHTML=''; tbody.innerHTML=''; COLS.forEach(c=>{ const th=document.createElement('th'); th.textContent=c.label; thead.appendChild(th); }); if(!rows.length){ const tr=document.createElement('tr'); const td=document.createElement('td'); td.colSpan=COLS.length; td.style.padding='.9rem'; td.textContent='No rows match your filters.'; tr.appendChild(td); tbody.appendChild(tr); updatePaginationUI(); return; } const perPage=100; const pageIndex = window._pbpPageIndex || 0; const start = pageIndex * perPage; const displayRows = rows.slice(start, start + perPage); displayRows.forEach(r=>{ const tr=document.createElement('tr'); COLS.forEach(c=>{ const td=document.createElement('td'); let v=r[c.key]; td.textContent=(v==null||v==='')?'':v; tr.appendChild(td); }); tbody.appendChild(tr); }); window._pbpRows = rows; updatePaginationUI(); }
-    function exportCSV(){ const rows=window._pbpRows||[]; if(!rows.length){ alert('Nothing to export. Load rows first.'); return; } const lines=[]; lines.push(COLS.map(c=>c.label).join(',')); rows.forEach(r=>{ const line=COLS.map(c=>{ let v=r[c.key]; if(v==null) v=''; if(typeof v==='string' && (v.includes('"')||v.includes(',')||v.includes('\n'))) v='"'+v.replace(/"/g,'""')+'"'; return v; }).join(','); lines.push(line); }); const blob=new Blob([lines.join('\n')], {type:'text/csv;charset=utf-8'}); const a=document.createElement('a'); a.href=URL.createObjectURL(blob); const team=document.getElementById('teamSelect').value||'All'; a.download=`pbp_${team||'All'}.csv`; a.click(); URL.revokeObjectURL(a.href); }
+    /* ---------------- Dropdown Builders ---------------- */
+    function toggleDropdown(drop) {
+      document.querySelectorAll('.dropdown').forEach(d => { if (d !== drop) d.classList.remove('open'); });
+      drop.classList.toggle('open');
+    }
+    document.addEventListener('click', e => {
+      if (!e.target.closest('.dropdown')) document.querySelectorAll('.dropdown').forEach(d => d.classList.remove('open'));
+      const tog = e.target.closest('.dropdown-toggle');
+      if (tog) toggleDropdown(tog.parentElement);
+    });
 
-    document.getElementById('loadBtn').addEventListener('click', ()=>{ window._pbpPageIndex=0; fetchPBP(); });
-    document.getElementById('exportBtn').addEventListener('click', exportCSV);
-    document.getElementById('teamSelect').addEventListener('change', refreshGames);
-    document.getElementById('dateFrom').addEventListener('change', refreshGames);
-    document.getElementById('dateTo').addEventListener('change', refreshGames);
-    document.getElementById('prevPageBtn').addEventListener('click', ()=>{ const rows=window._pbpRows||[]; if(!rows.length) return; window._pbpPageIndex=Math.max(0,(window._pbpPageIndex||0)-1); renderRows(rows); });
-    document.getElementById('nextPageBtn').addEventListener('click', ()=>{ const rows=window._pbpRows||[]; if(!rows.length) return; const perPage=100; const totalPages=Math.max(1, Math.ceil(rows.length/perPage)); window._pbpPageIndex=Math.min(totalPages-1,(window._pbpPageIndex||0)+1); renderRows(rows); });
-    document.getElementById('pageSelect').addEventListener('change', (e)=>{ const idx=parseInt(e.target.value||'0',10)||0; goToPage(idx); });
-    (async()=>{ await populateTeams(); await populateFilters(); })();
+    function prettyName(id) {
+      return { opponents: 'Teams', onice: 'Players', games: 'Games', players: 'Players', goalies: 'Goalies', periods: 'Periods', events: 'Events' }[id] || id;
+    }
+
+    function updateButtonLabel(id) {
+      const selected = getMultiValues(id);
+      const btn = document.querySelector(`#${id}Dropdown .dropdown-toggle`);
+      if (!btn) return;
+      if (selected.length === 0) btn.textContent = `Select ${prettyName(id)}`;
+      else if (selected.length === 1) {
+        const inp = document.querySelector(`#${id}Menu input[value="${CSS.escape(selected[0])}"]`);
+        btn.textContent = inp?.parentElement?.querySelector('span')?.textContent || selected[0];
+      } else {
+        btn.textContent = `${selected.length} selected`;
+      }
+    }
+
+    function buildMenu(id, items) {
+      const menu = document.getElementById(id + 'Menu');
+      if (!menu) return;
+      const prevSelected = new Set(getMultiValues(id));
+      menu.innerHTML = '';
+
+      const searchWrap = document.createElement('div'); searchWrap.className = 'search-box';
+      const search = document.createElement('input'); search.type = 'text'; search.placeholder = 'Search...';
+      searchWrap.appendChild(search); menu.appendChild(searchWrap);
+
+      const actions = document.createElement('div'); actions.className = 'filter-actions';
+      const btnAll = document.createElement('button'); btnAll.type = 'button'; btnAll.textContent = 'All';
+      const btnNone = document.createElement('button'); btnNone.type = 'button'; btnNone.textContent = 'None';
+      actions.appendChild(btnAll); actions.appendChild(btnNone); menu.appendChild(actions);
+
+      const listWrap = document.createElement('div'); listWrap.className = 'option-list'; menu.appendChild(listWrap);
+
+      function render(q = '') {
+        const term = (q || '').trim().toLowerCase();
+        listWrap.innerHTML = '';
+        (items || []).filter(v => {
+          const txt = String(v?.label ?? v).toLowerCase();
+          return !term || txt.includes(term);
+        }).forEach(v => {
+          const val = String(v?.value ?? v);
+          const lblTxt = String(v?.label ?? v);
+          const label = document.createElement('label');
+          const cb = document.createElement('input'); cb.type = 'checkbox'; cb.value = val;
+          cb.checked = prevSelected.has(val);
+          cb.addEventListener('change', () => {
+            if (cb.checked) prevSelected.add(val); else prevSelected.delete(val);
+            updateButtonLabel(id);
+            onFilterChanged(id === 'games');
+          });
+          const span = document.createElement('span'); span.textContent = lblTxt;
+          label.appendChild(cb); label.appendChild(span);
+          listWrap.appendChild(label);
+        });
+      }
+      search.addEventListener('input', () => render(search.value));
+      btnAll.addEventListener('click', () => {
+        listWrap.querySelectorAll('input[type=checkbox]').forEach(cb => { cb.checked = true; prevSelected.add(cb.value); });
+        updateButtonLabel(id);
+        onFilterChanged(id === 'games');
+      });
+      btnNone.addEventListener('click', () => {
+        listWrap.querySelectorAll('input[type=checkbox]').forEach(cb => { cb.checked = false; prevSelected.delete(cb.value); });
+        updateButtonLabel(id);
+        onFilterChanged(id === 'games');
+      });
+      render('');
+      updateButtonLabel(id);
+    }
+
+    /* ---------------- Sidebar Visibility & Header ---------------- */
+    function syncSidebarForDataset() {
+      document.querySelectorAll('[data-datasets]').forEach(el => {
+        const list = (el.dataset.datasets || '').split(',').map(s => s.trim()).filter(Boolean);
+        el.classList.toggle('filter-hidden', !list.includes(activeDataset));
+      });
+      document.getElementById('trackingHero')?.classList.toggle('hidden', activeDataset !== 'tracking');
+      const hintEl = document.getElementById('dtHint');
+      if (hintEl) hintEl.textContent = DATASET_META[activeDataset]?.hint || '';
+    }
+
+    function updateHeader(totalRows = null) {
+      const team = document.getElementById('teamSelect')?.value || 'All';
+      const logoImg = document.getElementById('dataTeamLogo');
+      if (logoImg) {
+        const url = (team && team !== 'All') ? (teamLogos[team] || '/static/PWHL_logo.png') : '/static/PWHL_logo.png';
+        logoImg.src = url;
+        logoImg.alt = (team === 'All') ? 'PWHL' : team;
+        logoImg.style.visibility = 'visible';
+      }
+      document.getElementById('dataTitle').textContent = DATASET_META[activeDataset]?.title || 'Data';
+
+      const parts = [];
+      parts.push(team === 'All' ? 'All Teams' : team);
+      if (['pbp', 'players', 'schedule'].includes(activeDataset)) {
+        const sLbl = document.getElementById('seasonSelect')?.selectedOptions?.[0]?.textContent || 'All Seasons';
+        parts.push(sLbl);
+      } else {
+        parts.push('2025/2026 Tracked');
+      }
+      if (['pbp', 'shifts', 'schedule', 'tracking'].includes(activeDataset)) {
+        const stLbl = document.getElementById('seasonStateSelect')?.selectedOptions?.[0]?.textContent || 'All Games';
+        parts.push(stLbl);
+      }
+      if (['pbp', 'shifts'].includes(activeDataset)) {
+        const srLbl = document.getElementById('strengthStateSelect')?.selectedOptions?.[0]?.textContent || 'All Strengths';
+        parts.push(srLbl);
+      }
+      if (totalRows !== null) parts.push(`${Number(totalRows).toLocaleString()} rows`);
+      document.getElementById('dataSubtitle').textContent = parts.join(' – ');
+    }
+
+    function buildQueryParams(includePaging = true) {
+      const p = new URLSearchParams({ dataset: activeDataset });
+      const team = document.getElementById('teamSelect')?.value || 'All';
+      p.set('team', team);
+
+      if (['pbp', 'players', 'schedule'].includes(activeDataset)) {
+        const sv = document.getElementById('seasonSelect')?.value || 'all';
+        if (sv && sv !== 'all') p.set('season', sv);
+      }
+      if (['pbp', 'shifts', 'schedule', 'tracking'].includes(activeDataset)) {
+        const stv = document.getElementById('seasonStateSelect')?.value || 'all';
+        if (stv && stv !== 'all') p.set('season_state', stv);
+      }
+      if (['pbp', 'shifts'].includes(activeDataset)) {
+        const srv = document.getElementById('strengthStateSelect')?.value || 'all';
+        if (srv && srv !== 'all') p.set('strength', srv);
+      }
+      if (activeDataset === 'players') {
+        const pv = document.getElementById('positionSelect')?.value || 'All';
+        if (pv && pv !== 'All') p.set('position', pv);
+      }
+      if (activeDataset === 'schedule') {
+        const stsv = document.getElementById('statusSelect')?.value || 'All';
+        if (stsv && stsv !== 'All') p.set('status', stsv);
+        const trk = document.getElementById('trackedSelect')?.value || 'All';
+        if (trk && trk !== 'All') p.set('tracked', trk);
+      }
+
+      const df = document.getElementById('dateFrom')?.value || '';
+      const dt = document.getElementById('dateTo')?.value || '';
+      if (df && ['pbp', 'shifts', 'schedule', 'tracking'].includes(activeDataset)) p.set('date_from', df);
+      if (dt && ['pbp', 'shifts', 'schedule', 'tracking'].includes(activeDataset)) p.set('date_to', dt);
+
+      const q = (document.getElementById('sidebarSearch')?.value || '').trim();
+      if (q) p.set('search', q);
+
+      if (['pbp', 'shifts', 'tracking'].includes(activeDataset)) {
+        getMultiValues('games').forEach(v => p.append('games', v));
+      }
+      if (['pbp', 'shifts', 'schedule', 'tracking'].includes(activeDataset)) {
+        getMultiValues('opponents').forEach(v => p.append('opponents', v));
+      }
+      if (['pbp', 'shifts'].includes(activeDataset)) {
+        getMultiValues('periods').forEach(v => p.append('periods', v));
+        getMultiValues('players').forEach(v => p.append('players', v));
+        getMultiValues('goalies').forEach(v => p.append('goalies', v));
+      }
+      if (activeDataset === 'pbp') {
+        getMultiValues('events').forEach(v => p.append('events', v));
+        getMultiValues('onice').forEach(v => p.append('onice', v));
+      }
+
+      if (sortBy) {
+        p.set('sort_by', sortBy);
+        p.set('sort_dir', sortDir);
+      }
+      if (includePaging) {
+        p.set('page', String(currentPage));
+        p.set('page_size', document.getElementById('pageSizeSelect')?.value || '100');
+      }
+      return p;
+    }
+
+    async function refreshGames() {
+      if (!['pbp', 'shifts', 'tracking'].includes(activeDataset)) return;
+      const p = buildQueryParams(false);
+      p.delete('games');
+      const r = await fetch('/api/data/games?' + p.toString());
+      if (!r.ok) return;
+      const data = await r.json();
+      buildMenu('games', data.games || []);
+    }
+
+    function renderTrackingHub() {
+      if (!trackingMeta) return;
+      const mainBtn = document.getElementById('driveMainLink');
+      if (mainBtn && trackingMeta.drive_url) mainBtn.href = trackingMeta.drive_url;
+
+      const qLinks = document.getElementById('driveQuickLinks');
+      if (qLinks) {
+        const items = [
+          ...(trackingMeta.folders || []).map(f => ({ label: `${f.name} (${f.count} · ${f.size})`, url: f.url })),
+          ...(trackingMeta.files || []).map(f => ({ label: `${f.name} (${f.size})`, url: f.url })),
+        ];
+        qLinks.innerHTML = items.map(it =>
+          `<a class="dt-quick-link" href="${it.url}" target="_blank" rel="noopener noreferrer">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+            <span>${it.label}</span>
+          </a>`
+        ).join('');
+      }
+
+      const schemas = document.getElementById('driveSchemas');
+      if (schemas && trackingMeta.schemas) {
+        const posCols = (trackingMeta.schemas.player_positions || []).join(', ');
+        const puckCols = (trackingMeta.schemas.puck_30fps || []).join(', ');
+        schemas.innerHTML = `
+          <div class="dt-schema-card"><h3>player_positions/*.csv Schema</h3><code>${posCols}</code></div>
+          <div class="dt-schema-card"><h3>puck_30fps/*.csv Schema</h3><code>${puckCols}</code></div>
+        `;
+      }
+    }
+
+    /* ---------------- Query & Render Table ---------------- */
+    function renderTableData(data) {
+      const thead = document.getElementById('dataHeader');
+      const tbody = document.getElementById('dataBody');
+      const cols = data.columns || [];
+      const rows = data.rows || [];
+      totalPages = Math.max(1, Number(data.total_pages || 1));
+      currentPage = Math.max(1, Math.min(Number(data.page || 1), totalPages));
+
+      thead.innerHTML = '';
+      cols.forEach(c => {
+        const th = document.createElement('th');
+        const arrow = (sortBy === c.key) ? (sortDir === 'asc' ? ' ▲' : ' ▼') : '';
+        th.textContent = c.label + arrow;
+        th.classList.add(c.align === 'left' ? 'tbl-left' : 'tbl-center');
+        th.addEventListener('click', () => {
+          if (sortBy === c.key) sortDir = (sortDir === 'desc' ? 'asc' : 'desc');
+          else { sortBy = c.key; sortDir = 'desc'; }
+          currentPage = 1;
+          fetchData();
+        });
+        thead.appendChild(th);
+      });
+
+      tbody.innerHTML = '';
+      if (!rows.length) {
+        const tr = document.createElement('tr');
+        const td = document.createElement('td');
+        td.colSpan = Math.max(1, cols.length);
+        td.style.padding = '1.25rem';
+        td.style.color = 'var(--ink-faint)';
+        td.textContent = 'No rows match the active filters.';
+        tr.appendChild(td);
+        tbody.appendChild(tr);
+      } else {
+        rows.forEach(r => {
+          const tr = document.createElement('tr');
+          cols.forEach(c => {
+            const td = document.createElement('td');
+            td.classList.add(c.align === 'left' ? 'tbl-left' : 'tbl-center');
+            const v = r[c.key];
+            if (c.key === 'players' || c.key === 'on_ice_home' || c.key === 'on_ice_away') {
+              td.classList.add('dt-wrap');
+            }
+            if ((c.key === 'video_url' || c.key === 'pbp_video_url') && v) {
+              const a = document.createElement('a');
+              a.className = 'dt-watch-link';
+              a.href = v;
+              a.target = '_blank';
+              a.rel = 'noopener noreferrer';
+              a.innerHTML = '<svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6,4 20,12 6,20"/></svg><span>Watch</span>';
+              td.appendChild(a);
+            } else if (c.key === 'tracked') {
+              if (v === 'Yes') {
+                td.innerHTML = '<span class="dt-badge-tracked">Tracked</span>';
+              } else {
+                td.innerHTML = '<span class="dt-badge-no">—</span>';
+              }
+            } else if (c.key === 'name' || c.key === 'away_team' || c.key === 'home_team') {
+              td.classList.add('tbl-name');
+              td.textContent = (v === null || v === undefined || v === '') ? '—' : String(v);
+            } else if (c.key === 'video_coverage_pct' && v !== null && v !== undefined && v !== '') {
+              td.textContent = `${v}%`;
+            } else {
+              td.textContent = (v === null || v === undefined || v === '') ? '—' : String(v);
+            }
+            tr.appendChild(td);
+          });
+          tbody.appendChild(tr);
+        });
+      }
+
+      const total = Number(data.total || 0);
+      const pageSize = Number(data.page_size || 100);
+      const startNum = total ? ((currentPage - 1) * pageSize + 1) : 0;
+      const endNum = total ? Math.min(currentPage * pageSize, total) : 0;
+      document.getElementById('dtCountSummary').textContent = total
+        ? `Showing ${startNum.toLocaleString()}–${endNum.toLocaleString()} of ${total.toLocaleString()} rows`
+        : '0 rows';
+      document.getElementById('exportCsvBtn').disabled = (total === 0);
+      updateHeader(total);
+
+      const pager = document.getElementById('dtPager');
+      pager.classList.toggle('hidden', total <= 0);
+      document.getElementById('pgFirst').disabled = (currentPage <= 1);
+      document.getElementById('pgPrev').disabled = (currentPage <= 1);
+      document.getElementById('pgNext').disabled = (currentPage >= totalPages);
+      document.getElementById('pgLast').disabled = (currentPage >= totalPages);
+      document.getElementById('pgTotalPages').textContent = `of ${totalPages.toLocaleString()}`;
+
+      const pgSel = document.getElementById('pgSelect');
+      pgSel.innerHTML = '';
+      const maxOpts = Math.min(totalPages, 300);
+      for (let i = 1; i <= maxOpts; i++) {
+        const opt = document.createElement('option');
+        opt.value = String(i);
+        opt.textContent = String(i);
+        if (i === currentPage) opt.selected = true;
+        pgSel.appendChild(opt);
+      }
+      if (totalPages > maxOpts) {
+        const optCur = document.createElement('option');
+        if (currentPage > maxOpts) {
+          optCur.value = String(currentPage);
+          optCur.textContent = String(currentPage);
+          optCur.selected = true;
+          pgSel.appendChild(optCur);
+        }
+      }
+    }
+
+    async function fetchData() {
+      const mySeq = ++querySeq;
+      const tbody = document.getElementById('dataBody');
+      if (tbody) {
+        const msg = activeDataset === 'shifts'
+          ? 'Loading shifts dataset (first load fetches 85k shifts)…'
+          : 'Loading dataset…';
+        tbody.innerHTML = `<tr><td colspan="12" style="padding:1.25rem;color:var(--ink-faint);">${msg}</td></tr>`;
+      }
+      updateHeader(null);
+      const r = await fetch('/api/data/query?' + buildQueryParams(true).toString());
+      if (mySeq !== querySeq) return;
+      if (!r.ok) {
+        if (tbody) tbody.innerHTML = '<tr><td colspan="12" style="padding:1.25rem;color:#F27D84;">Failed to load dataset.</td></tr>';
+        return;
+      }
+      const data = await r.json();
+      if (mySeq !== querySeq) return;
+      renderTableData(data);
+    }
+
+    function onFilterChanged(fromGames = false) {
+      currentPage = 1;
+      if (!fromGames) refreshGames();
+      fetchData();
+    }
+
+    function switchDataset(ds) {
+      if (!DATASET_META[ds]) return;
+      activeDataset = ds;
+      currentPage = 1;
+      sortBy = '';
+      sortDir = 'desc';
+      document.querySelectorAll('#datasetTabs .subtab').forEach(b => {
+        const act = (b.dataset.dataset === ds);
+        b.classList.toggle('active', act);
+        b.setAttribute('aria-selected', act ? 'true' : 'false');
+      });
+      syncSidebarForDataset();
+      saveState();
+      refreshGames();
+      fetchData();
+    }
+
+    /* ---------------- Event Listeners ---------------- */
+    document.getElementById('datasetTabs')?.addEventListener('click', e => {
+      const btn = e.target.closest('.subtab[data-dataset]');
+      if (!btn || btn.dataset.dataset === activeDataset) return;
+      switchDataset(btn.dataset.dataset);
+    });
+
+    ['teamSelect', 'seasonSelect', 'seasonStateSelect', 'strengthStateSelect', 'positionSelect', 'statusSelect', 'trackedSelect', 'dateFrom', 'dateTo'].forEach(id => {
+      document.getElementById(id)?.addEventListener('change', () => onFilterChanged(false));
+    });
+
+    document.getElementById('sidebarSearch')?.addEventListener('input', () => {
+      if (searchTimer) clearTimeout(searchTimer);
+      searchTimer = setTimeout(() => { currentPage = 1; fetchData(); }, 250);
+    });
+
+    document.getElementById('pageSizeSelect')?.addEventListener('change', () => {
+      currentPage = 1;
+      fetchData();
+    });
+
+    document.getElementById('moreFiltersToggle')?.addEventListener('click', e => {
+      const btn = e.currentTarget;
+      const body = document.getElementById('moreFiltersBody');
+      const open = body.classList.contains('hidden');
+      body.classList.toggle('hidden', !open);
+      btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    });
+
+    document.getElementById('resetDataFilters')?.addEventListener('click', () => {
+      document.getElementById('teamSelect').value = 'All';
+      const sSel = document.getElementById('seasonSelect');
+      if (Array.from(sSel.options).some(o => o.value === '2025/2026')) sSel.value = '2025/2026';
+      document.getElementById('seasonStateSelect').value = 'all';
+      document.getElementById('strengthStateSelect').value = 'all';
+      document.getElementById('positionSelect').value = 'All';
+      document.getElementById('statusSelect').value = 'All';
+      document.getElementById('trackedSelect').value = 'All';
+      document.getElementById('sidebarSearch').value = '';
+      document.getElementById('dateFrom').value = '';
+      document.getElementById('dateTo').value = '';
+      multiIds.forEach(id => {
+        document.querySelectorAll(`#${id}Menu input:checked`).forEach(cb => { cb.checked = false; });
+        updateButtonLabel(id);
+      });
+      sortBy = '';
+      sortDir = 'desc';
+      onFilterChanged(false);
+    });
+
+    document.getElementById('exportCsvBtn')?.addEventListener('click', () => {
+      const p = buildQueryParams(false);
+      window.location.href = '/api/data/export?' + p.toString();
+    });
+
+    document.getElementById('pgFirst')?.addEventListener('click', () => { if (currentPage > 1) { currentPage = 1; fetchData(); } });
+    document.getElementById('pgPrev')?.addEventListener('click', () => { if (currentPage > 1) { currentPage--; fetchData(); } });
+    document.getElementById('pgNext')?.addEventListener('click', () => { if (currentPage < totalPages) { currentPage++; fetchData(); } });
+    document.getElementById('pgLast')?.addEventListener('click', () => { if (currentPage < totalPages) { currentPage = totalPages; fetchData(); } });
+    document.getElementById('pgSelect')?.addEventListener('change', e => {
+      currentPage = Math.max(1, parseInt(e.target.value || '1', 10) || 1);
+      fetchData();
+    });
+
+    /* ---------------- Init ---------------- */
+    (async () => {
+      const saved = loadSaved();
+      const [rFilters, rLogos] = await Promise.all([
+        fetch('/api/data/filters'),
+        fetch('/api/teams/filters'),
+      ]);
+
+      if (rLogos.ok) {
+        const ld = await rLogos.json();
+        teamLogos = ld.team_logos || {};
+      }
+
+      if (rFilters.ok) {
+        const fd = await rFilters.json();
+        trackingMeta = fd.tracking_meta || null;
+        renderTrackingHub();
+
+        const tSel = document.getElementById('teamSelect');
+        tSel.innerHTML = '<option value="All">All Teams</option>';
+        (fd.teams || []).forEach(t => {
+          const o = document.createElement('option'); o.value = t; o.textContent = t; tSel.appendChild(o);
+        });
+
+        const sSel = document.getElementById('seasonSelect');
+        sSel.innerHTML = '';
+        (fd.seasons || []).forEach(s => {
+          const o = document.createElement('option'); o.value = s; o.textContent = s; sSel.appendChild(o);
+        });
+        const oAllS = document.createElement('option'); oAllS.value = 'all'; oAllS.textContent = 'All Seasons'; sSel.appendChild(oAllS);
+        if ((fd.seasons || []).includes('2025/2026')) sSel.value = '2025/2026';
+
+        const pSel = document.getElementById('positionSelect');
+        pSel.innerHTML = '';
+        (fd.positions || []).forEach(pos => {
+          const o = document.createElement('option'); o.value = pos.value; o.textContent = pos.label; pSel.appendChild(o);
+        });
+
+        const stSel = document.getElementById('statusSelect');
+        stSel.innerHTML = '<option value="All">All Statuses</option>';
+        (fd.statuses || []).forEach(s => {
+          const o = document.createElement('option'); o.value = s; o.textContent = s; stSel.appendChild(o);
+        });
+
+        buildMenu('opponents', fd.opponents || []);
+        buildMenu('periods', fd.periods || []);
+        buildMenu('events', fd.events || []);
+        buildMenu('players', fd.players || []);
+        buildMenu('goalies', fd.goalies || []);
+        buildMenu('onice', fd.onice || []);
+      }
+
+      const startDs = (saved.dataset && DATASET_META[saved.dataset]) ? saved.dataset : 'pbp';
+      switchDataset(startDs);
+    })();
+  })();
   </script>
 
   <script>
-    // Mobile: menu + slicers toggles (mobile-only via CSS)
-    (function setupMobileToggles(){
-      const menuBtn=document.getElementById('mobileMenuBtn');
-      const slicersBtn=document.getElementById('mobileSlicersBtn');
-      const backdrop=document.getElementById('mobileBackdrop');
-      const menuPanel=document.getElementById('mobileMenuPanel');
-
-      function setMenuOpen(open){
+    (function setupMobileToggles() {
+      const menuBtn = document.getElementById('mobileMenuBtn');
+      const slicersBtn = document.getElementById('mobileSlicersBtn');
+      const backdrop = document.getElementById('mobileBackdrop');
+      const menuPanel = document.getElementById('mobileMenuPanel');
+      function setMenuOpen(open) {
         document.body.classList.toggle('mobile-menu-open', open);
-        if(menuBtn) menuBtn.classList.toggle('active', open);
-        if(menuBtn) menuBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
-        if(menuPanel) menuPanel.setAttribute('aria-hidden', open ? 'false' : 'true');
-        if(backdrop) backdrop.setAttribute('aria-hidden', open ? 'false' : 'true');
+        menuBtn?.classList.toggle('active', open);
+        menuBtn?.setAttribute('aria-expanded', open ? 'true' : 'false');
+        menuPanel?.setAttribute('aria-hidden', open ? 'false' : 'true');
+        backdrop?.setAttribute('aria-hidden', open ? 'false' : 'true');
       }
-      function setSlicersOpen(open){
+      function setSlicersOpen(open) {
         document.body.classList.toggle('mobile-slicers-open', open);
-        if(slicersBtn) slicersBtn.classList.toggle('active', open);
-        if(slicersBtn) slicersBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+        slicersBtn?.classList.toggle('active', open);
+        slicersBtn?.setAttribute('aria-expanded', open ? 'true' : 'false');
       }
-      function closeAll(){ setMenuOpen(false); setSlicersOpen(false); }
-
-      const hasSlicers=!!document.getElementById('slicersWrapper');
-      if(slicersBtn && !hasSlicers) slicersBtn.style.display='none';
-
-      if(menuBtn){
-        menuBtn.addEventListener('click', ()=>{
-          const next=!document.body.classList.contains('mobile-menu-open');
-          setSlicersOpen(false);
-          setMenuOpen(next);
-        });
-      }
-      if(slicersBtn){
-        slicersBtn.addEventListener('click', ()=>{
-          const next=!document.body.classList.contains('mobile-slicers-open');
-          setMenuOpen(false);
-          setSlicersOpen(next);
-        });
-      }
-      if(backdrop) backdrop.addEventListener('click', closeAll);
-      document.addEventListener('keydown', (e)=>{ if(e.key==='Escape') closeAll(); });
+      function closeAll() { setMenuOpen(false); setSlicersOpen(false); }
+      if (slicersBtn && !document.querySelector('aside.panel.filters')) slicersBtn.style.display = 'none';
+      menuBtn?.addEventListener('click', () => { const n = !document.body.classList.contains('mobile-menu-open'); setSlicersOpen(false); setMenuOpen(n); });
+      slicersBtn?.addEventListener('click', () => { const n = !document.body.classList.contains('mobile-slicers-open'); setMenuOpen(false); setSlicersOpen(n); });
+      backdrop?.addEventListener('click', closeAll);
+      document.addEventListener('keydown', e => { if (e.key === 'Escape') closeAll(); });
     })();
   </script>
 </body>

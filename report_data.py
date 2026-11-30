@@ -1,5 +1,6 @@
 import os
 import csv
+import threading
 from typing import Dict, List, Any, Optional, Tuple
 from datetime import datetime
 
@@ -14,6 +15,7 @@ class ReportDataStore:
       - Strength filtering (exact string match for now)
     """
     def __init__(self):
+        self._load_lock = threading.Lock()
         self.loaded = False
         self.rows: List[Dict[str, Any]] = []   # Raw normalized attempts/events subset
         self.game_team_stats: Dict[Tuple[str,str], Dict[str, float]] = {}  # (game_id, team) -> metrics
@@ -62,6 +64,12 @@ class ReportDataStore:
     def load(self, force: bool = False):
         if self.loaded and not force:
             return
+        with self._load_lock:
+            if self.loaded and not force:
+                return
+            self._load_unlocked(force=force)
+
+    def _load_unlocked(self, force: bool = False):
         self.rows.clear()
         self.game_team_stats.clear()
         self.game_meta.clear()
@@ -313,6 +321,28 @@ class ReportDataStore:
         # Fallback to numeric comparison
         return 'PP' if for_n > against_n else 'SH'
 
+    def _strength_group_match(self, row_strength: str, group: str, vantage: str = 'All', is_for: bool = True) -> bool:
+        """Match raw strength against a grouped token (All, 5v5, PP, SH, Other, EV) or exact string."""
+        g = (group or '').strip()
+        gl = g.lower()
+        if not gl or gl == 'all':
+            return True
+        parsed = self._parse_strength(row_strength)
+        if parsed and not is_for:
+            parsed = (parsed[1], parsed[0])
+        if gl == '5v5':
+            return parsed == (5, 5) or (row_strength or '').strip() == '5v5'
+        if gl == 'pp':
+            return parsed in {(5, 4), (5, 3), (4, 3)}
+        if gl == 'sh':
+            return parsed in {(4, 5), (3, 5), (3, 4)}
+        if gl == 'other':
+            return parsed not in {(5, 5), (5, 4), (5, 3), (4, 3), (4, 5), (3, 5), (3, 4)}
+        if gl == 'ev':
+            s_class = self._classify_strength(row_strength, vantage, is_for)
+            return s_class in ('5v5', 'EV')
+        return (row_strength or '').strip() == g
+
     def compute_kpis(self, team: str = 'All', strength: str = 'All', season: str = 'All', date_from: str = '', date_to: str = '', segment: str = 'all', perspective: str='For', games=None, players=None, opponents=None, periods=None, events=None, strengths_multi=None, goalies=None, seasons_multi=None, onice=None, season_state: str='All', season_states_multi=None) -> Dict[str, Any]:
         """Compute KPI metrics.
 
@@ -359,7 +389,7 @@ class ReportDataStore:
             if events:
                 rows = [r for r in rows if r['event'] in events]
             if strengths_multi:
-                rows = [r for r in rows if r['strength'] in strengths_multi]
+                rows = [r for r in rows if any(self._strength_group_match(r.get('strength',''), sf, 'All', True) for sf in strengths_multi)]
             if goalies:
                 rows = [r for r in rows if r.get('goalie') in goalies]
             if onice:
@@ -375,14 +405,9 @@ class ReportDataStore:
             elif segment.lower() in ('last10','last_10'):
                 keep = set(game_ids_ordered[-10:])
                 rows = [r for r in rows if r['game_id'] in keep]
-            # Strength filter (classification from each row POV). If user selected PP/SH/5v5 we include both teams' rows that match that class.
+            # Strength filter (classification from each row POV). If user selected PP/SH/5v5/Other we include both teams' rows that match that class.
             if strength != 'All':
-                filtered = []
-                for r in rows:
-                    s_class = self._classify_strength(r['strength'], 'All', True)
-                    if s_class == strength:
-                        filtered.append(r)
-                rows = filtered
+                rows = [r for r in rows if self._strength_group_match(r.get('strength',''), strength, 'All', True)]
             # Aggregate league-level (CF is total attempts; CA equals CF => 50%)
             CF = sum(1 for r in rows if r['is_corsi'])
             FF = sum(1 for r in rows if r['is_fenwick'])
@@ -422,8 +447,8 @@ class ReportDataStore:
                 rows_for = [r for r in rows_for if r['event'] in events]
                 rows_against = [r for r in rows_against if r['event'] in events]
             if strengths_multi:
-                rows_for = [r for r in rows_for if r['strength'] in strengths_multi]
-                rows_against = [r for r in rows_against if r['strength'] in strengths_multi]
+                rows_for = [r for r in rows_for if any(self._strength_group_match(r.get('strength',''), sf, team, True) for sf in strengths_multi)]
+                rows_against = [r for r in rows_against if any(self._strength_group_match(r.get('strength',''), sf, team, False) for sf in strengths_multi)]
             if goalies:
                 rows_against = [r for r in rows_against if r.get('goalie') in goalies]  # goalie belongs to against rows perspective
                 # Do NOT filter rows_for by goalie - those are shots BY the team, not shots the goalie faced
@@ -446,18 +471,10 @@ class ReportDataStore:
                 keep = set(game_ids_ordered[-10:])
                 rows_for = [r for r in rows_for if r['game_id'] in keep]
                 rows_against = [r for r in rows_against if r['game_id'] in keep]
-            # Strength filtering. Strength selector may be full form (5v5) OR aggregated PP/SH.
+            # Strength filtering. Strength selector may be full form (5v5) OR aggregated PP/SH/Other.
             if strength != 'All':
-                def strength_match(r, is_for):
-                    if strength in ('PP','SH'):
-                        return self._classify_strength(r['strength'], team, is_for) == strength
-                    # literal match (e.g., '5v5', '4v5', '5v4') within vantage perspective: if filter is '5v5', accept only 5v5.
-                    if strength == '5v5':
-                        return self._classify_strength(r['strength'], team, is_for) == '5v5'
-                    # direct raw strength fallback
-                    return r['strength'] == strength
-                rows_for = [r for r in rows_for if strength_match(r, True)]
-                rows_against = [r for r in rows_against if strength_match(r, False)]
+                rows_for = [r for r in rows_for if self._strength_group_match(r.get('strength',''), strength, team, True)]
+                rows_against = [r for r in rows_against if self._strength_group_match(r.get('strength',''), strength, team, False)]
             # Aggregate
             CF = sum(1 for r in rows_for if r['is_corsi'])
             CA = sum(1 for r in rows_against if r['is_corsi'])
@@ -544,7 +561,8 @@ class ReportDataStore:
             else:  # For
                 rows = [r for r in rows if r['team_for'] == team]
         if strength != 'All':
-            rows = [r for r in rows if r['strength'] == strength]
+            is_for_v = perspective.lower() != 'against'
+            rows = [r for r in rows if self._strength_group_match(r.get('strength',''), strength, team, is_for_v)]
         if seasons_multi:
             rows = [r for r in rows if r['season'] in seasons_multi]
         elif season != 'All':
@@ -565,7 +583,8 @@ class ReportDataStore:
         if events:
             rows = [r for r in rows if r['event'] in events]
         if strengths_multi:
-            rows = [r for r in rows if r['strength'] in strengths_multi]
+            is_for_v = perspective.lower() != 'against'
+            rows = [r for r in rows if any(self._strength_group_match(r.get('strength',''), sf, team, is_for_v) for sf in strengths_multi)]
         if goalies:
             rows = [r for r in rows if r.get('goalie') in goalies]
         if onice:
@@ -590,6 +609,9 @@ class ReportDataStore:
             if r.get('x') is None or r.get('y') is None:
                 continue
             attempts.append({
+                'game_id': r.get('game_id', ''),
+                'date': r.get('date', ''),
+                'timestamp': r.get('timestamp', ''),
                 'x': r['x'],  # raw
                 'y': r['y'],
                 'adj_x': r.get('adj_x'),  # oriented so offense for shooter is +X
@@ -726,8 +748,7 @@ class ReportDataStore:
             events_set = set(events)
             rows = [r for r in rows if r.get('event') in events_set]
         if strengths:
-            strengths_set = set(strengths)
-            rows = [r for r in rows if r.get('strength') in strengths_set]
+            rows = [r for r in rows if any(self._strength_group_match(r.get('strength',''), sf, 'All', True) for sf in strengths)]
         if players:
             players_set = set(players)
             rows = [r for r in rows if r.get('player') in players_set]
@@ -796,7 +817,7 @@ class ReportDataStore:
         if events:
             rows=[r for r in rows if r['event'] in events]
         if strengths_multi:
-            rows=[r for r in rows if r['strength'] in strengths_multi]
+            rows=[r for r in rows if any(self._strength_group_match(r.get('strength',''), sf, team, True) for sf in strengths_multi)]
         if goalies:
             rows=[r for r in rows if r.get('goalie') in goalies]
         if onice:
@@ -820,35 +841,16 @@ class ReportDataStore:
                     if strength in ('PP','SH'):
                         # Include both PP and SH rows so PP GA counts SH goals and vice versa
                         if s_class in ('PP','SH'): tmp.append(r)
-                    elif strength=='EV':
-                        if s_class in ('5v5','EV'): tmp.append(r)
                     else:
-                        if s_class==strength: tmp.append(r)
+                        if self._strength_group_match(r.get('strength',''), strength, r['team_for'], True):
+                            tmp.append(r)
                 rows=tmp
             else:
                 # legacy vantage-based behavior (KPIs / heatmap contexts)
                 if team!='All':
-                    tmp=[]
-                    for r in rows:
-                        s_class=self._classify_strength(r['strength'], team, r['team_for']==team)
-                        if strength=='EV':
-                            if s_class in ('5v5','EV'): tmp.append(r)
-                        elif strength in ('PP','SH','5v5'):
-                            if s_class==strength: tmp.append(r)
-                        else:
-                            if r['strength']==strength: tmp.append(r)
-                    rows=tmp
+                    rows=[r for r in rows if self._strength_group_match(r.get('strength',''), strength, team, r['team_for']==team)]
                 else:
-                    tmp=[]
-                    for r in rows:
-                        s_class=self._classify_strength(r['strength'], 'All', True)
-                        if strength=='EV':
-                            if s_class in ('5v5','EV'): tmp.append(r)
-                        elif strength in ('PP','SH','5v5'):
-                            if s_class==strength: tmp.append(r)
-                        else:
-                            if r['strength']==strength: tmp.append(r)
-                    rows=tmp
+                    rows=[r for r in rows if self._strength_group_match(r.get('strength',''), strength, 'All', True)]
         return rows
 
     def tables_skaters_individual(self, **kwargs):
@@ -876,16 +878,7 @@ class ReportDataStore:
         elif season_state_filter != 'All':
             rows = [r for r in rows if r.get('state') == season_state_filter]
         if strength_filter != 'All':
-            tmp=[]
-            for r in rows:
-                s_class = self._classify_strength(r.get('strength',''), r.get('team_for',''), True)
-                if strength_filter == 'EV':
-                    if s_class in ('5v5','EV'): tmp.append(r)
-                elif strength_filter in ('PP','SH','5v5'):
-                    if s_class == strength_filter: tmp.append(r)
-                else:
-                    if r.get('strength') == strength_filter: tmp.append(r)
-            rows = tmp
+            rows = [r for r in rows if self._strength_group_match(r.get('strength',''), strength_filter, r.get('team_for',''), True)]
         
         # Initialize stats dictionaries based on mode
         stats_by_game: Dict[Tuple[str, str], Dict[str, Any]] = {}
@@ -1170,7 +1163,232 @@ class ReportDataStore:
         return out
 
     def tables_skaters_onice(self, **kwargs):
-        return []
+        """Aggregate on-ice Corsi, Fenwick, Shots, Goals, xG, Sh%, Sv%, PDO per skater."""
+        self.load()
+        season_filter = kwargs.get('season', 'All')
+        season_state_filter = kwargs.get('season_state', 'All')
+        strength_filter = kwargs.get('strength', 'All')
+        by_game = kwargs.get('by_game', False)
+
+        def _norm_multi(val) -> List[str]:
+            if val is None:
+                return []
+            if isinstance(val, str):
+                return [v.strip() for v in val.split(',') if v.strip()]
+            return [str(v).strip() for v in val if str(v).strip()]
+
+        team_filter = kwargs.get('team', 'All')
+        games_multi = _norm_multi(kwargs.get('games'))
+        opponents_multi = _norm_multi(kwargs.get('opponents'))
+        players_multi = _norm_multi(kwargs.get('players'))
+        periods_multi = _norm_multi(kwargs.get('periods'))
+        events_multi = _norm_multi(kwargs.get('events'))
+        goalies_multi = _norm_multi(kwargs.get('goalies'))
+        onice_multi = _norm_multi(kwargs.get('onice'))
+        seasons_multi = _norm_multi(kwargs.get('seasons_multi'))
+        season_states_multi = _norm_multi(kwargs.get('season_states_multi'))
+        strengths_multi = _norm_multi(kwargs.get('strengths_multi'))
+        date_from = kwargs.get('date_from', '')
+        date_to = kwargs.get('date_to', '')
+
+        rows = self.rows
+        if seasons_multi:
+            rows = [r for r in rows if r.get('season') in seasons_multi]
+        elif season_filter != 'All':
+            rows = [r for r in rows if r.get('season') == season_filter]
+        if season_states_multi:
+            rows = [r for r in rows if r.get('state') in season_states_multi]
+        elif season_state_filter != 'All':
+            rows = [r for r in rows if r.get('state') == season_state_filter]
+        if date_from:
+            rows = [r for r in rows if r.get('date', '') >= date_from]
+        if date_to:
+            rows = [r for r in rows if r.get('date', '') <= date_to]
+        if games_multi:
+            gset = set(games_multi)
+            rows = [r for r in rows if r.get('game_id') in gset]
+        if team_filter != 'All':
+            rows = [r for r in rows if r.get('team_for') == team_filter or r.get('team_against') == team_filter]
+        if opponents_multi:
+            oset = set(opponents_multi)
+            rows = [r for r in rows if r.get('team_against') in oset or r.get('team_for') in oset]
+        if periods_multi:
+            pset = {str(p) for p in periods_multi}
+            rows = [r for r in rows if str(r.get('period')) in pset]
+        if events_multi:
+            eset = set(events_multi)
+            rows = [r for r in rows if r.get('event') in eset]
+        if players_multi:
+            plset = set(players_multi)
+            rows = [r for r in rows if r.get('shooter') in plset]
+        if goalies_multi:
+            glset = set(goalies_multi)
+            rows = [r for r in rows if r.get('goalie') in glset]
+        if onice_multi:
+            rows = [r for r in rows if all(p in (r.get('on_ice_all') or []) for p in onice_multi)]
+
+        # Identify goalies across filtered rows so they aren't mixed into skater rows
+        goalie_names = {r.get('goalie') for r in self.rows if r.get('goalie')}
+
+        # Pre-load lineups for matched games (used for official All-Strengths TOI)
+        for gid in {r.get('game_id') for r in rows if r.get('game_id')}:
+            self._load_lineups_for_game(gid)
+
+        def _row_ok(sf_val: str, raw_strength: str, v_team: str, is_for: bool) -> bool:
+            if not sf_val or sf_val == 'All':
+                return True
+            if sf_val.upper() == 'EV':
+                return raw_strength in ('5v5', '4v4', '3v3')
+            return self._strength_group_match(raw_strength, sf_val, v_team, is_for=is_for)
+
+        def _ok_side(raw_strength: str, v_team: str, is_for: bool) -> bool:
+            if strengths_multi:
+                if any(s.lower() == 'all' for s in strengths_multi):
+                    return True
+                return any(_row_ok(sf, raw_strength, v_team, is_for) for sf in strengths_multi)
+            return _row_ok(strength_filter, raw_strength, v_team, is_for)
+
+        season_label = ','.join(seasons_multi) if seasons_multi else season_filter
+        state_label = ','.join(season_states_multi) if season_states_multi else season_state_filter
+        strength_label = ','.join(strengths_multi) if strengths_multi else strength_filter
+
+        agg: Dict[Tuple[str, ...], Dict[str, Any]] = {}
+
+        def _ensure(player: str, team: str, gid: Optional[str] = None, date: str = '', opp: str = '') -> Dict[str, Any]:
+            key = (player, team, gid) if by_game else (player, team)
+            rec = agg.get(key)
+            if rec is None:
+                rec = {
+                    'player': player,
+                    'team': team,
+                    'GP': set(),
+                    'CF': 0, 'CA': 0,
+                    'FF': 0, 'FA': 0,
+                    'SF': 0, 'SA': 0,
+                    'GF': 0, 'GA': 0,
+                    'xGF': 0.0, 'xGA': 0.0,
+                }
+                if by_game and gid:
+                    rec['game_id'] = gid
+                    rec['date'] = date
+                    rec['opponent'] = opp
+                    meta = self.game_meta.get(gid, {})
+                    rec['season'] = meta.get('season', '')
+                    rec['state'] = meta.get('state', '')
+                    rec['strength'] = strength_label
+                agg[key] = rec
+            return rec
+
+        for r in rows:
+            if not r.get('is_corsi'):
+                continue
+            gid = r.get('game_id') or ''
+            team_for = r.get('team_for') or ''
+            team_ag = r.get('team_against') or ''
+            raw_str = r.get('strength') or ''
+            meta = self.game_meta.get(gid, {})
+            home_team = meta.get('home_team', '')
+            home_on = r.get('on_ice_home') or []
+            away_on = r.get('on_ice_away') or []
+
+            if home_team and team_for == home_team:
+                for_list, ag_list = home_on, away_on
+            elif home_team and team_ag == home_team:
+                for_list, ag_list = away_on, home_on
+            elif r.get('shooter') and r.get('shooter') in home_on:
+                for_list, ag_list = home_on, away_on
+            else:
+                for_list, ag_list = away_on, home_on
+
+            xg_val = 0.0
+            xv = r.get('xG')
+            if xv not in (None, ''):
+                try:
+                    xg_val = float(xv)
+                except Exception:
+                    xg_val = 0.0
+
+            is_fen = bool(r.get('is_fenwick'))
+            is_shot = bool(r.get('is_shot'))
+            is_goal = bool(r.get('is_goal'))
+
+            if team_for and (team_filter == 'All' or team_for == team_filter) and _ok_side(raw_str, team_for, True):
+                for pname in for_list:
+                    if not pname or pname in goalie_names:
+                        continue
+                    rec = _ensure(pname, team_for, gid if by_game else None, r.get('date', ''), team_ag)
+                    rec['GP'].add(gid)
+                    rec['CF'] += 1
+                    if is_fen:
+                        rec['FF'] += 1
+                    if is_shot:
+                        rec['SF'] += 1
+                    if is_goal:
+                        rec['GF'] += 1
+                    rec['xGF'] += xg_val
+
+            if team_ag and (team_filter == 'All' or team_ag == team_filter) and _ok_side(raw_str, team_ag, False):
+                for pname in ag_list:
+                    if not pname or pname in goalie_names:
+                        continue
+                    rec = _ensure(pname, team_ag, gid if by_game else None, r.get('date', ''), team_for)
+                    rec['GP'].add(gid)
+                    rec['CA'] += 1
+                    if is_fen:
+                        rec['FA'] += 1
+                    if is_shot:
+                        rec['SA'] += 1
+                    if is_goal:
+                        rec['GA'] += 1
+                    rec['xGA'] += xg_val
+
+        out: List[Dict[str, Any]] = []
+        for rec in agg.values():
+            if by_game:
+                gid = rec['game_id']
+                toi_secs = self.toi_lookup.get((gid, rec['player']), 0)
+                rec['TOI'] = round(toi_secs / 60.0, 1) if toi_secs else 0.0
+                rec['GP'] = 1
+            else:
+                gset_player = rec['GP']
+                rec['GP'] = len(gset_player)
+                total_secs = sum(
+                    secs for (gid, name), secs in self.toi_lookup.items()
+                    if name == rec['player'] and gid in gset_player
+                )
+                rec['TOI'] = round(total_secs / 60.0, 1) if total_secs else 0.0
+                rec['Season'] = season_label
+                rec['Season_State'] = state_label
+                rec['Strength'] = strength_label
+
+            cf, ca = rec['CF'], rec['CA']
+            ff, fa = rec['FF'], rec['FA']
+            sf, sa = rec['SF'], rec['SA']
+            gf, ga = rec['GF'], rec['GA']
+            xgf = round(rec['xGF'], 2)
+            xga = round(rec['xGA'], 2)
+            sh_pct = round(gf / sf * 100.0, 1) if sf > 0 else None
+            sv_pct = round((1.0 - ga / sa) * 100.0, 1) if sa > 0 else None
+            pdo = round((sh_pct or 0.0) + (sv_pct or 0.0), 1) if (sh_pct is not None and sv_pct is not None) else None
+
+            rec['xGF'] = xgf
+            rec['xGA'] = xga
+            rec['CF%'] = self._pct(cf, cf + ca)
+            rec['FF%'] = self._pct(ff, ff + fa)
+            rec['SF%'] = self._pct(sf, sf + sa)
+            rec['GF%'] = self._pct(gf, gf + ga)
+            rec['xGF%'] = self._pct(xgf, xgf + xga)
+            rec['Sh%'] = sh_pct
+            rec['Sv%'] = sv_pct
+            rec['PDO'] = pdo
+            out.append(rec)
+
+        out.sort(key=lambda r: (
+            -(r['xGF%'] if r['xGF%'] is not None else -1.0),
+            -(r['CF%'] if r['CF%'] is not None else -1.0),
+            r['player'],
+        ))
+        return out
 
     def tables_goalies(self, **kwargs):
         """Minimal goaltender table.
@@ -1197,16 +1415,7 @@ class ReportDataStore:
         elif season_state_filter != 'All':
             rows = [r for r in rows if r.get('state') == season_state_filter]
         if strength_filter != 'All':
-            tmp=[]
-            for r in rows:
-                s_class = self._classify_strength(r.get('strength',''), r.get('team_for',''), True)
-                if strength_filter == 'EV':
-                    if s_class in ('5v5','EV'): tmp.append(r)
-                elif strength_filter in ('PP','SH','5v5'):
-                    if s_class == strength_filter: tmp.append(r)
-                else:
-                    if r.get('strength') == strength_filter: tmp.append(r)
-            rows = tmp
+            rows = [r for r in rows if self._strength_group_match(r.get('strength',''), strength_filter, r.get('team_for',''), True)]
 
         # Initialize stats dictionaries based on mode
         stats_by_game: Dict[Tuple[str, str], Dict[str, Any]] = {}
@@ -1439,14 +1648,7 @@ class ReportDataStore:
             gid = r['game_id']
             # Strength filtering per vantage team; we may need to know if row qualifies for team_for and team_against separately
             def _row_ok_for_strength(sf: str, v_team: str, is_for: bool) -> bool:
-                if sf == 'All':
-                    return True
-                s_class = self._classify_strength(r.get('strength',''), v_team, is_for)
-                if sf == 'EV':
-                    return s_class in ('5v5','EV')
-                if sf in ('PP','SH','5v5'):
-                    return s_class == sf
-                return r.get('strength') == sf
+                return self._strength_group_match(r.get('strength',''), sf, v_team, is_for)
 
             def row_ok(v_team: str, is_for: bool) -> bool:
                 if strengths_multi:

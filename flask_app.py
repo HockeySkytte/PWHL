@@ -3,11 +3,15 @@ from flask import Flask, render_template, jsonify, request, send_from_directory,
 from flask_cors import CORS
 import requests
 import json
+import gzip
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 import pandas as pd
 from datetime import datetime
 import csv
 import os
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Tuple
 
 try:
     import stripe  # type: ignore
@@ -16,6 +20,37 @@ except Exception:
 
 app = Flask(__name__)
 CORS(app)
+
+
+def _abs_asset_url(url: str) -> str:
+    """Ensure asset URLs are absolute.
+
+    HockeyTech endpoints sometimes return image URLs without a scheme
+    (e.g. 'assets.leaguestat.com/pwhl/240x240/75.jpg'). Used directly in an
+    <img src>, those resolve as relative paths and 404, so prepend https://.
+    """
+    u = (url or '').strip()
+    if not u:
+        return ''
+    if u.startswith('//'):
+        return 'https:' + u
+    if not u.lower().startswith(('http://', 'https://')):
+        return 'https://' + u
+    return u
+
+
+def _normalize_summary_image_urls(summary_data: Dict[str, Any]) -> None:
+    """Normalize playerImageURL fields on a game summary dict in place."""
+    if not isinstance(summary_data, dict):
+        return
+    for side in ('homeTeam', 'visitingTeam'):
+        team = summary_data.get(side) or {}
+        if not isinstance(team, dict):
+            continue
+        for group in ('skaters', 'goalies'):
+            for p in (team.get(group) or []):
+                if isinstance(p, dict) and p.get('playerImageURL'):
+                    p['playerImageURL'] = _abs_asset_url(p.get('playerImageURL'))
 
 
 def _team_logo_url(team_name: str) -> str:
@@ -39,24 +74,37 @@ def _team_logo_url(team_name: str) -> str:
         return ''
 
 
-_SCHEDULE_GAMES_CACHE: Dict[int, List[Dict[str, Any]]] = {}
+_SCHEDULE_GAMES_CACHE: Dict[int, Tuple[float, List[Dict[str, Any]]]] = {}
+_SCHEDULE_CACHE_LOCK = threading.Lock()
+_ACTIVE_SEASON_IDS = {11}
+_SCHEDULE_TTL_ACTIVE = 60.0      # 1 min for current season / live games
+_SCHEDULE_TTL_HISTORICAL = 600.0  # 10 min for completed past seasons
 
 
 def _get_parsed_schedule_games(season_id: int) -> List[Dict[str, Any]]:
-    """Return parsed schedule games for a given API season id (cached)."""
+    """Return parsed schedule games for a given API season id (TTL-cached)."""
     try:
         sid = int(season_id)
     except Exception:
         return []
-    if sid in _SCHEDULE_GAMES_CACHE:
-        return _SCHEDULE_GAMES_CACHE[sid]
+    ttl = _SCHEDULE_TTL_ACTIVE if sid in _ACTIVE_SEASON_IDS else _SCHEDULE_TTL_HISTORICAL
+    now = time.time()
+    with _SCHEDULE_CACHE_LOCK:
+        entry = _SCHEDULE_GAMES_CACHE.get(sid)
+        if entry and (now - entry[0]) < ttl:
+            return entry[1]
     try:
         raw = data_api.fetch_schedule_data(sid)
         games = data_api.parse_games_data(raw, sid) or []
-        _SCHEDULE_GAMES_CACHE[sid] = games
+        with _SCHEDULE_CACHE_LOCK:
+            _SCHEDULE_GAMES_CACHE[sid] = (time.time(), games)
         return games
     except Exception:
-        _SCHEDULE_GAMES_CACHE[sid] = []
+        with _SCHEDULE_CACHE_LOCK:
+            entry = _SCHEDULE_GAMES_CACHE.get(sid)
+            if entry:
+                return entry[1]
+            _SCHEDULE_GAMES_CACHE[sid] = (time.time(), [])
         return []
 
 
@@ -137,6 +185,18 @@ def _compute_team_points_table(season_year: str, season_state: str) -> Dict[str,
 # Allow embedding the app inside hockey-statistics.com/pwhl via iframe by setting
 # a permissive frame-ancestors policy for that domain and removing X-Frame-Options.
 # This keeps the app secure while enabling the desired WordPress integration.
+_GZIP_MIMETYPES = {
+    'application/json',
+    'text/html',
+    'text/css',
+    'text/csv',
+    'text/plain',
+    'application/javascript',
+    'text/javascript',
+    'image/svg+xml',
+}
+
+
 @app.after_request
 def _allow_wp_embed(resp: Response):
     try:
@@ -144,17 +204,38 @@ def _allow_wp_embed(resp: Response):
         allowed = "frame-ancestors 'self' https://hockey-statistics.com https://www.hockey-statistics.com"
         existing = resp.headers.get('Content-Security-Policy')
         if existing and 'frame-ancestors' in existing:
-            # Respect existing CSP if it already defines frame-ancestors
             pass
         elif existing:
             resp.headers['Content-Security-Policy'] = f"{existing}; {allowed}"
         else:
             resp.headers['Content-Security-Policy'] = allowed
-        # Remove X-Frame-Options to avoid blocking cross-origin iframes
         try:
             del resp.headers['X-Frame-Options']
         except Exception:
             pass
+
+        # Cache static assets in production (skipped when dev sets SEND_FILE_MAX_AGE_DEFAULT=0)
+        if request.path.startswith('/static/') and app.config.get('SEND_FILE_MAX_AGE_DEFAULT') != 0:
+            resp.headers.setdefault('Cache-Control', 'public, max-age=604800')
+
+        # Lightweight gzip compression for JSON/HTML/CSS/JS/CSV >= 1 KB
+        if (
+            resp.status_code == 200
+            and not resp.direct_passthrough
+            and 'Content-Encoding' not in resp.headers
+            and resp.mimetype in _GZIP_MIMETYPES
+            and 'gzip' in request.headers.get('Accept-Encoding', '').lower()
+        ):
+            body = resp.get_data()
+            if len(body) >= 1024:
+                gz = gzip.compress(body, compresslevel=5)
+                if len(gz) < len(body):
+                    resp.set_data(gz)
+                    resp.headers['Content-Encoding'] = 'gzip'
+                    resp.headers['Content-Length'] = str(len(gz))
+                    vary = resp.headers.get('Vary', '')
+                    if 'Accept-Encoding' not in vary:
+                        resp.headers['Vary'] = f"{vary}, Accept-Encoding" if vary else 'Accept-Encoding'
     except Exception:
         pass
     return resp
@@ -176,15 +257,19 @@ class PWHLDataAPI:
                 "Playoffs": 6
             },
             "2025/2026": {
-                "Regular Season": 8
+                "Regular Season": 8,
+                "Playoffs": 9
+            },
+            "2026/2027": {
+                "Regular Season": 11
             }
         }
         
         # All available seasons for API calls
-        self.all_seasons = [1, 3, 5, 6, 8]  # Include new 2025/2026 Regular Season (8)
+        self.all_seasons = [1, 3, 5, 6, 8, 9, 11]  # Include 2026/2027 Regular Season (11)
         
         # Season years
-        self.season_years = ["2023/2024", "2024/2025", "2025/2026"]
+        self.season_years = ["2023/2024", "2024/2025", "2025/2026", "2026/2027"]
         self.season_states = ["Regular Season", "Playoffs"]
         
         # Load team data
@@ -216,9 +301,11 @@ class PWHLDataAPI:
                     teams[row['name']] = team_data
                     
                     # Create city to full name mapping
-                    # Handle special cases like "New York" and Montreal variations
+                    # Handle special multi-word city names and Montreal variations
                     if row['name'].startswith('New York'):
                         city_name = 'New York'
+                    elif row['name'].startswith('San Jose'):
+                        city_name = 'San Jose'
                     elif row['name'].startswith('Montréal'):
                         # Handle both Montreal and Montréal variations
                         city_to_full_name['Montreal'] = row['name']
@@ -232,6 +319,7 @@ class PWHLDataAPI:
                         else:
                             city_name = parts[0]
                     city_to_full_name[city_name] = row['name']
+                    city_to_full_name[row['name']] = row['name']
                     
             print(f"Loaded {len(teams)} teams: {list(teams.keys())}")
             print(f"City mapping: {city_to_full_name}")
@@ -294,10 +382,9 @@ class PWHLDataAPI:
             row = game.get('row', {})
             
             # Determine season state and year based on season ID
-            # Determine season state and year based on season ID
-            if season in [1, 5, 8]:
+            if season in [1, 5, 8, 11]:
                 season_state = "Regular Season"
-            elif season in [3, 6]:
+            elif season in [3, 6, 9]:
                 season_state = "Playoffs"
             else:
                 season_state = "Regular Season"
@@ -306,8 +393,10 @@ class PWHLDataAPI:
                 season_year = "2023/2024"
             elif season in [5, 6]:
                 season_year = "2024/2025"
-            elif season in [8]:
+            elif season in [8, 9]:
                 season_year = "2025/2026"
+            elif season in [11]:
+                season_year = "2026/2027"
             else:
                 season_year = "Unknown"
             
@@ -316,15 +405,15 @@ class PWHLDataAPI:
             try:
                 if date_str:
                     # Determine the correct year based on season
+                    is_spring = any(m in date_str for m in ("Jan", "Feb", "Mar", "Apr", "May", "Jun"))
                     if season_year == "2023/2024":
-                        # Games could be in 2023 or 2024
-                        year = 2024 if "Jan" in date_str or "Feb" in date_str or "Mar" in date_str or "Apr" in date_str or "May" in date_str else 2023
+                        year = 2024 if is_spring else 2023
                     elif season_year == "2024/2025":
-                        # Games could be in 2024 or 2025
-                        year = 2025 if "Jan" in date_str or "Feb" in date_str or "Mar" in date_str or "Apr" in date_str or "May" in date_str else 2024
+                        year = 2025 if is_spring else 2024
                     elif season_year == "2025/2026":
-                        # Games could be in 2025 or 2026
-                        year = 2026 if "Jan" in date_str or "Feb" in date_str or "Mar" in date_str or "Apr" in date_str or "May" in date_str else 2025
+                        year = 2026 if is_spring else 2025
+                    elif season_year == "2026/2027":
+                        year = 2027 if is_spring else 2026
                     else:
                         year = datetime.now().year
                     
@@ -544,6 +633,32 @@ class PWHLDataAPI:
 data_api = PWHLDataAPI()
 from export_utils import generate_lineups_csv, generate_pbp_csv
 from report_data import report_store
+from line_tool_api import line_tool_bp
+from player_pages_api import player_pages_bp
+from data_hub_api import data_hub_bp, configure_data_hub
+from game_page_api import game_page_bp
+
+configure_data_hub(_get_parsed_schedule_games, data_api.season_mapping)
+app.register_blueprint(line_tool_bp)
+app.register_blueprint(player_pages_bp)
+app.register_blueprint(data_hub_bp)
+app.register_blueprint(game_page_bp)
+
+
+def _prewarm_caches() -> None:
+    """Warm hot schedule & Supabase caches in a background daemon thread."""
+    try:
+        from player_pages_api import _load_player_pages_cache
+        with ThreadPoolExecutor(max_workers=3) as ex:
+            ex.submit(_get_parsed_schedule_games, 11)
+            ex.submit(_get_parsed_schedule_games, 8)
+            ex.submit(_load_player_pages_cache)
+    except Exception:
+        pass
+
+
+if os.environ.get('PWHL_DISABLE_PREWARM') != '1':
+    threading.Thread(target=_prewarm_caches, name='pwhl-prewarm', daemon=True).start()
 
 # Video events endpoint (moved here to ensure report_store is defined)
 @app.route('/api/report/video_events')
@@ -919,14 +1034,7 @@ def teams_performance():
     rows = [r for r in rows if r.get('team_for') == team or r.get('team_against') == team]
 
     def _row_ok_for_strength(r, v_team: str, is_for: bool, sf: str) -> bool:
-        if sf == 'All':
-            return True
-        s_class = report_store._classify_strength(r.get('strength', ''), v_team, is_for)
-        if sf == 'EV':
-            return s_class in ('5v5', 'EV')
-        if sf in ('PP', 'SH', '5v5'):
-            return s_class == sf
-        return r.get('strength') == sf
+        return report_store._strength_group_match(r.get('strength', ''), sf, v_team, is_for)
 
     def row_ok(r, v_team: str, is_for: bool) -> bool:
         if strengths_multi:
@@ -1043,148 +1151,186 @@ def teams_performance():
     series.sort(key=lambda r: (r.get('date', '') or '', r.get('game_id', '')))
     return jsonify({'team': team, 'series': series})
 
-@app.route('/api/report/kpis')
-def report_kpis():
-    # Base single-value params
-    params = {
-        'team': request.args.get('team','All'),
-        'strength': request.args.get('strength','All'),  # legacy single strength
-        'season': request.args.get('season','All'),
-        'date_from': request.args.get('date_from',''),
-        'date_to': request.args.get('date_to',''),
-        'segment': request.args.get('segment','all'),
-        'perspective': request.args.get('perspective','For'),
-    }
-    # Multi-select helpers (accept repeated params OR single comma-separated string)
+def _extract_report_args(include_perspective: bool = False):
+    """Extract normalized report filter lists and legacy report_store params from request.args."""
     def _get_multi(name):
         vals = request.args.getlist(name)
-        if len(vals)==1 and ',' in vals[0]:
+        if len(vals) == 1 and ',' in vals[0]:
             vals = [v for v in vals[0].split(',') if v]
         return [v for v in vals if v]
+
+    team = request.args.get('team', 'All').strip() or 'All'
+    season_s = request.args.get('season', 'All').strip()
+    state_s = request.args.get('season_state', 'All').strip()
+    strength_s = request.args.get('strength', 'All').strip()
+    date_from = request.args.get('date_from', '')
+    date_to = request.args.get('date_to', '')
+    segment = request.args.get('segment', 'all')
+
     games = _get_multi('games')
-    if games: params['games'] = ','.join(games)
     players = _get_multi('players')
-    if players: params['players'] = ','.join(players)
     opponents = _get_multi('opponents')
-    if opponents: params['opponents'] = ','.join(opponents)
     periods = _get_multi('periods')
-    if periods: params['periods'] = ','.join(periods)
     events = _get_multi('events')
-    if events: params['events'] = ','.join(events)
-    strengths_multi = _get_multi('strengths')
-    if strengths_multi: params['strengths_multi'] = ','.join(strengths_multi)
+    strengths_multi = [v for v in _get_multi('strengths') if v.lower() != 'all']
     goalies = _get_multi('goalies')
-    if goalies: params['goalies'] = ','.join(goalies)
     onice_multi = _get_multi('onice')
-    if onice_multi: params['onice'] = ','.join(onice_multi)
-    seasons_multi = _get_multi('seasons')
-    if seasons_multi: params['seasons_multi'] = ','.join(seasons_multi)
-    season_states_multi = _get_multi('season_states')
-    if season_states_multi: params['season_states_multi'] = ','.join(season_states_multi)
-    data = report_store.compute_kpis(**params)
+    seasons_multi = [v for v in _get_multi('seasons') if v.lower() != 'all']
+    season_states_multi = [v for v in _get_multi('season_states') if v.lower() != 'all']
+
+    eff_seasons = seasons_multi if seasons_multi else ([season_s] if season_s and season_s.lower() != 'all' else [])
+    eff_states = season_states_multi if season_states_multi else ([state_s] if state_s and state_s.lower() != 'all' else [])
+    eff_strengths = strengths_multi if strengths_multi else ([strength_s] if strength_s and strength_s.lower() != 'all' else [])
+
+    kwargs = {
+        'team': team,
+        'seasons': eff_seasons,
+        'states': eff_states,
+        'strengths': eff_strengths,
+        'games': games,
+        'opponents': opponents,
+        'players': players,
+        'goalies': goalies,
+        'onice': onice_multi,
+        'periods': periods,
+        'events': events,
+        'date_from': date_from,
+        'date_to': date_to,
+    }
+
+    legacy = {
+        'team': team,
+        'strength': eff_strengths[0] if len(eff_strengths) == 1 else (strength_s or 'All'),
+        'season': eff_seasons[0] if len(eff_seasons) == 1 else (season_s or 'All'),
+        'date_from': date_from,
+        'date_to': date_to,
+        'segment': segment,
+    }
+    if include_perspective:
+        legacy['perspective'] = request.args.get('perspective', 'For')
+    if games:
+        legacy['games'] = ','.join(games)
+    if players:
+        legacy['players'] = ','.join(players)
+    if opponents:
+        legacy['opponents'] = ','.join(opponents)
+    if periods:
+        legacy['periods'] = ','.join(periods)
+    if events:
+        legacy['events'] = ','.join(events)
+    if strengths_multi:
+        legacy['strengths_multi'] = ','.join(strengths_multi)
+    if goalies:
+        legacy['goalies'] = ','.join(goalies)
+    if onice_multi:
+        legacy['onice'] = ','.join(onice_multi)
+    if seasons_multi:
+        legacy['seasons_multi'] = ','.join(seasons_multi)
+    if season_states_multi:
+        legacy['season_states_multi'] = ','.join(season_states_multi)
+    return kwargs, legacy
+
+
+@app.route('/api/report/kpis')
+def report_kpis():
+    kwargs, legacy = _extract_report_args(include_perspective=True)
+    try:
+        from player_pages_api import get_report_kpis
+        data = get_report_kpis(**kwargs)
+    except Exception:
+        data = report_store.compute_kpis(**legacy)
     return jsonify(data)
 
 @app.route('/api/report/shotmap')
 def report_shotmap():
-    params = {
-        'team': request.args.get('team','All'),
-        'strength': request.args.get('strength','All'),
-        'season': request.args.get('season','All'),
-        'date_from': request.args.get('date_from',''),
-        'date_to': request.args.get('date_to',''),
-        'segment': request.args.get('segment','all'),
-        'perspective': request.args.get('perspective','For'),
-    }
-    def _get_multi(name):
-        vals = request.args.getlist(name)
-        if len(vals)==1 and ',' in vals[0]:
-            vals = [v for v in vals[0].split(',') if v]
-        return [v for v in vals if v]
-    games = _get_multi('games')
-    if games: params['games'] = ','.join(games)
-    players = _get_multi('players')
-    if players: params['players'] = ','.join(players)
-    opponents = _get_multi('opponents')
-    if opponents: params['opponents'] = ','.join(opponents)
-    periods = _get_multi('periods')
-    if periods: params['periods'] = ','.join(periods)
-    events = _get_multi('events')
-    if events: params['events'] = ','.join(events)
-    strengths_multi = _get_multi('strengths')
-    if strengths_multi: params['strengths_multi'] = ','.join(strengths_multi)
-    goalies = _get_multi('goalies')
-    if goalies: params['goalies'] = ','.join(goalies)
-    onice_multi = _get_multi('onice')
-    if onice_multi: params['onice'] = ','.join(onice_multi)
-    seasons_multi = _get_multi('seasons')
-    if seasons_multi: params['seasons_multi'] = ','.join(seasons_multi)
-    season_states_multi = _get_multi('season_states')
-    if season_states_multi: params['season_states_multi'] = ','.join(season_states_multi)
-    data = report_store.shotmap(**params)
+    kwargs, legacy = _extract_report_args(include_perspective=True)
+    try:
+        from player_pages_api import get_report_shotmap
+        data = get_report_shotmap(**kwargs)
+    except Exception:
+        data = report_store.shotmap(**legacy)
+        try:
+            from player_pages_api import get_video_lookup
+            v_exact, v_fallback = get_video_lookup()
+            for a in data.get('attempts') or []:
+                gid = str(a.get('game_id') or '')
+                per = str(a.get('period') or '')
+                ts = str(a.get('timestamp') or '')
+                ev = str(a.get('event') or '')
+                sh = str(a.get('shooter') or '')
+                hit = v_exact.get((gid, per, ts, ev, sh)) or v_fallback.get((gid, per, ts, ev))
+                if hit:
+                    a['videoId'] = hit[0]
+                    a['videoTime'] = hit[1]
+        except Exception:
+            pass
     return jsonify(data)
 
 @app.route('/api/report/tables')
 def report_tables():
-    table_type = request.args.get('type','skaters')
-    by_game = request.args.get('by_game','').lower() == 'true'
-    params = {
-        'team': request.args.get('team','All'),
-        'strength': request.args.get('strength','All'),
-        'season': request.args.get('season','All'),
-        'season_state': request.args.get('season_state','All'),
-        'date_from': request.args.get('date_from',''),
-        'date_to': request.args.get('date_to',''),
-        'segment': request.args.get('segment','all'),
-        'by_game': by_game,
-    }
-    def _get_multi(name):
-        vals = request.args.getlist(name)
-        if len(vals)==1 and ',' in vals[0]:
-            vals = [v for v in vals[0].split(',') if v]
-        return [v for v in vals if v]
-    games = _get_multi('games')
-    if games: params['games'] = ','.join(games)
-    players = _get_multi('players')
-    if players: params['players'] = ','.join(players)
-    opponents = _get_multi('opponents')
-    if opponents: params['opponents'] = ','.join(opponents)
-    periods = _get_multi('periods')
-    if periods: params['periods'] = ','.join(periods)
-    events = _get_multi('events')
-    if events: params['events'] = ','.join(events)
-    strengths_multi = _get_multi('strengths')
-    if strengths_multi: params['strengths_multi'] = ','.join(strengths_multi)
-    goalies = _get_multi('goalies')
-    if goalies: params['goalies'] = ','.join(goalies)
-    onice_multi = _get_multi('onice')
-    if onice_multi: params['onice'] = ','.join(onice_multi)
-    seasons_multi = _get_multi('seasons')
-    if seasons_multi: params['seasons_multi'] = ','.join(seasons_multi)
-    season_states_multi = _get_multi('season_states')
-    if season_states_multi: params['season_states_multi'] = ','.join(season_states_multi)
-    if table_type in ('skaters','skaters_individual'):
-        data=report_store.tables_skaters_individual(**params)
-    elif table_type=='goalies':
-        data=report_store.tables_goalies(**params)
-    elif table_type=='teams':
-        data=report_store.tables_teams(**params)
+    table_type = request.args.get('type', 'skaters')
+    by_game = request.args.get('by_game', '').lower() == 'true'
+    kwargs, legacy = _extract_report_args(include_perspective=False)
+    legacy['season_state'] = kwargs['states'][0] if len(kwargs['states']) == 1 else request.args.get('season_state', 'All')
+    legacy['by_game'] = by_game
+    eff_strengths = kwargs['strengths']
+    eff_strength_str = eff_strengths[0] if len(eff_strengths) == 1 else ('All' if not eff_strengths else ','.join(eff_strengths))
+
+    if table_type in ('skaters', 'skaters_individual'):
+        try:
+            from player_pages_api import get_skaters_individual_table
+            data = get_skaters_individual_table(**kwargs, by_game=by_game)
+        except Exception:
+            data = report_store.tables_skaters_individual(**legacy)
+    elif table_type == 'skaters_onice':
+        try:
+            from player_pages_api import get_skaters_onice_table
+            data = get_skaters_onice_table(**kwargs, by_game=by_game)
+        except Exception:
+            data = report_store.tables_skaters_onice(**legacy)
+    elif table_type == 'skaters_zone':
+        try:
+            from player_pages_api import get_skaters_zone_table
+            data = get_skaters_zone_table(
+                seasons=kwargs['seasons'],
+                states=kwargs['states'],
+                team=kwargs['team'],
+                games=kwargs['games'],
+                strength=eff_strength_str,
+            )
+        except Exception:
+            data = []
+    elif table_type == 'goalies':
+        try:
+            from player_pages_api import get_goalies_table
+            data = get_goalies_table(**kwargs, by_game=by_game)
+        except Exception:
+            data = report_store.tables_goalies(**legacy)
+    elif table_type == 'teams':
+        try:
+            from player_pages_api import get_teams_table
+            data = get_teams_table(**kwargs)
+        except Exception:
+            data = report_store.tables_teams(**legacy)
     else:
-        data=[]
+        data = []
     return jsonify({'type': table_type, 'rows': data})
 
 @app.route('/api/report/filters')
 def report_filters():
     """Return option sets for multi-select slicers."""
+    try:
+        from player_pages_api import get_report_filters
+        return jsonify(get_report_filters())
+    except Exception:
+        pass
     report_store.load()
     rows = report_store.rows
-    # Build game labels using stored meta if available for home/away (preferred: Date Away at Home)
-    # Collect games with dates and sort newest first (descending by date); blanks last
     game_ids = {r['game_id'] for r in rows if r['game_id']}
     game_meta_list = []
     for gid in game_ids:
         meta = report_store.game_meta.get(gid, {})
         date_str = meta.get('date','') or ''
-        # Expect ISO YYYY-MM-DD; fallback sorts after real dates
         sort_key = date_str if date_str else '0000-00-00'
         game_meta_list.append((sort_key, gid, meta))
     game_meta_list.sort(key=lambda t: t[0], reverse=True)
@@ -1193,50 +1339,61 @@ def report_filters():
         date = meta.get('date','')
         away = meta.get('away_team','') or ''
         home = meta.get('home_team','') or ''
-        if away and home:
-            label = f"{date} {away} at {home}"
-        else:
-            label = f"{date} {gid}"
+        label = f"{date} {away} at {home}" if (away and home) else f"{date} {gid}"
         game_labels.append({'value': gid, 'label': label})
     players = sorted({r['shooter'] for r in rows if r.get('shooter')})
     goalies = sorted({r['goalie'] for r in rows if r.get('goalie')})
     periods = sorted({r['period'] for r in rows if r.get('period')})
     events = sorted({r['event'] for r in rows if r.get('event')})
-    strengths = sorted({r['strength'] for r in rows if r.get('strength')})
+    strengths = [
+        {'value': '5v5', 'label': '5v5'},
+        {'value': 'PP', 'label': 'PP (5v4 / 5v3 / 4v3)'},
+        {'value': 'SH', 'label': 'SH (4v5 / 3v5 / 3v4)'},
+        {'value': 'Other', 'label': 'Other (4v4 / 3v3 / EN)'},
+    ]
     opp_teams = sorted({r['team_against'] for r in rows if r.get('team_against')})
     seasons = sorted({r['season'] for r in rows if r.get('season')})
     season_states = sorted({r['state'] for r in rows if r.get('state')})
-    # On-ice player names set (distinct from shooter list). We union all on_ice_all lists.
     onice_players = sorted({p for r in rows for p in (r.get('on_ice_all') or [])})
     return jsonify({'games': game_labels,'players': players,'goalies': goalies,'periods': periods,'events': events,'strengths': strengths,'opponents': opp_teams,'seasons': seasons,'season_states': season_states,'onice': onice_players})
 
 @app.route('/api/report/games')
 def report_games():
-    """Return only games that have data given current (non-game) filters.
-    Games filter itself is ignored when determining availability so user can re-select.
-    Accepts same multi-select params as other endpoints.
-    """
+    """Return only games that have data given current (non-game) filters."""
+    kwargs, _ = _extract_report_args(include_perspective=False)
+    try:
+        from player_pages_api import get_report_games
+        out = get_report_games(
+            team=kwargs['team'] or 'All',
+            seasons=kwargs['seasons'],
+            states=kwargs['states'],
+            strengths=kwargs['strengths'],
+            opponents=kwargs['opponents'],
+            players=kwargs['players'],
+            goalies=kwargs['goalies'],
+            onice=kwargs['onice'],
+            periods=kwargs['periods'],
+            events=kwargs['events'],
+            date_from=kwargs['date_from'],
+            date_to=kwargs['date_to'],
+        )
+        return jsonify({'games': out})
+    except Exception:
+        pass
     report_store.load()
     rows = report_store.rows
     team_param = request.args.get('team','').strip()
-    def _get_multi(name):
-        vals = request.args.getlist(name)
-        if len(vals)==1 and ',' in vals[0]:
-            vals = [v for v in vals[0].split(',') if v]
-        return [v for v in vals if v]
-    # Gather filters (exclude games)
-    players = _get_multi('players')
-    opponents = _get_multi('opponents')
-    periods = _get_multi('periods')
-    events = _get_multi('events')
-    strengths_multi = _get_multi('strengths')
-    goalies = _get_multi('goalies')
-    onice_multi = _get_multi('onice')
-    seasons_multi = _get_multi('seasons')
-    season_states_multi = _get_multi('season_states')
-    date_from = request.args.get('date_from','')
-    date_to = request.args.get('date_to','')
-    # Apply filters analogous to shotmap
+    seasons_multi = kwargs['seasons']
+    season_states_multi = kwargs['states']
+    players = kwargs['players']
+    opponents = kwargs['opponents']
+    periods = kwargs['periods']
+    events = kwargs['events']
+    strengths_multi = kwargs['strengths']
+    goalies = kwargs['goalies']
+    onice_multi = kwargs['onice']
+    date_from = kwargs['date_from']
+    date_to = kwargs['date_to']
     if seasons_multi:
         rows = [r for r in rows if r['season'] in seasons_multi]
     if season_states_multi:
@@ -1259,10 +1416,8 @@ def report_games():
         rows = [r for r in rows if r['date'] >= date_from]
     if date_to:
         rows = [r for r in rows if r['date'] <= date_to]
-    # If team perspective provided, restrict to games involving that team
-    if team_param:
+    if team_param and team_param != 'All':
         rows = [r for r in rows if r['team_for']==team_param or r['team_against']==team_param]
-    # Build and sort games newest first
     game_ids = {r['game_id'] for r in rows if r['game_id']}
     meta_list = []
     for gid in game_ids:
@@ -1295,8 +1450,10 @@ def health():
 
 @app.route('/hockey-rink.png')
 def hockey_rink_image():
-    """Serve the rink image from project root if present; otherwise fall back to logo.
-    This avoids needing to relocate the binary into static/ while prototype evolves."""
+    """Serve the rink image from static/ or project root; otherwise fall back to logo."""
+    static_img = os.path.join(app.root_path, 'static', 'hockey-rink.png')
+    if os.path.exists(static_img):
+        return send_from_directory(os.path.join(app.root_path, 'static'), 'hockey-rink.png', mimetype='image/png')
     root_img = os.path.join(app.root_path, 'hockey-rink.png')
     if os.path.exists(root_img):
         return send_from_directory(app.root_path, 'hockey-rink.png', mimetype='image/png')
@@ -1310,9 +1467,15 @@ def report_reload():
 @app.route('/api/report/teams')
 def report_teams():
     """Return the list of distinct teams present in the loaded report store."""
+    try:
+        from player_pages_api import get_report_filters
+        teams = get_report_filters().get('teams') or []
+        if teams:
+            return jsonify({'teams': teams})
+    except Exception:
+        pass
     report_store.load()
     teams = sorted({r['team_for'] for r in report_store.rows if r.get('team_for')})
-    # Bootstrap: if no rows yet (e.g., Data not bundled on first deploy), fall back to Teams.csv list
     if not teams and hasattr(data_api, 'teams') and data_api.teams:
         teams = sorted(data_api.teams.keys())
     return jsonify({'teams': teams})
@@ -1465,6 +1628,20 @@ def goalies_filters():
     return jsonify({'players': goalies, 'seasons': seasons, 'season_states': season_states, 'strengths': strengths})
 
 
+def _invert_goalie_strengths(vals: List[str]) -> List[str]:
+    """Invert PP <-> SH because raw PBP strength is from the shooting team's POV."""
+    out: List[str] = []
+    for v in vals:
+        vu = str(v or '').strip().upper()
+        if vu == 'PP':
+            out.append('SH')
+        elif vu == 'SH':
+            out.append('PP')
+        else:
+            out.append(v)
+    return out
+
+
 @app.route('/api/goalies/stats')
 def goalies_stats():
     """Return basic goalie stats given filters.
@@ -1496,9 +1673,11 @@ def goalies_stats():
             vals = [v for v in vals[0].split(',') if v]
         return [v for v in vals if v]
 
-    strengths_multi = _get_multi('strengths')
+    strengths_multi = _invert_goalie_strengths(_get_multi('strengths'))
     if strengths_multi:
         params['strengths_multi'] = ','.join(strengths_multi)
+    elif params['strength'] and params['strength'] != 'All':
+        params['strength'] = _invert_goalie_strengths([params['strength']])[0]
     seasons_multi = _get_multi('seasons')
     if seasons_multi:
         params['seasons_multi'] = ','.join(seasons_multi)
@@ -1638,9 +1817,11 @@ def goalies_shotmap():
             vals = [v for v in vals[0].split(',') if v]
         return [v for v in vals if v]
 
-    strengths_multi = _get_multi('strengths')
+    strengths_multi = _invert_goalie_strengths(_get_multi('strengths'))
     if strengths_multi:
         params['strengths_multi'] = ','.join(strengths_multi)
+    elif params['strength'] and params['strength'] != 'All':
+        params['strength'] = _invert_goalie_strengths([params['strength']])[0]
     seasons_multi = _get_multi('seasons')
     if seasons_multi:
         params['seasons_multi'] = ','.join(seasons_multi)
@@ -1662,7 +1843,7 @@ def goalies_shotmap():
             'period': r.get('period'),
             'xG': r.get('xG'),
         }
-        for r in rows if r.get('goalie') == goalie and r.get('event') in ('Shot', 'Goal', 'Miss', 'Block')
+        for r in rows if r.get('goalie') == goalie and r.get('event') in ('Shot', 'Goal', 'Miss')
     ]
     return jsonify({'attempts': attempts})
 
@@ -1695,9 +1876,11 @@ def goalies_performance():
             vals = [v for v in vals[0].split(',') if v]
         return [v for v in vals if v]
 
-    strengths_multi = _get_multi('strengths')
+    strengths_multi = _invert_goalie_strengths(_get_multi('strengths'))
     if strengths_multi:
         params['strengths_multi'] = ','.join(strengths_multi)
+    elif params['strength'] and params['strength'] != 'All':
+        params['strength'] = _invert_goalie_strengths([params['strength']])[0]
     seasons_multi = _get_multi('seasons')
     if seasons_multi:
         params['seasons_multi'] = ','.join(seasons_multi)
@@ -2292,7 +2475,7 @@ def skaters_player_image():
                 for group in ('skaters','goalies'):
                     for p in team.get(group, []):
                         if p.get('name') == player:
-                            url = p.get('playerImageURL') or ''
+                            url = _abs_asset_url(p.get('playerImageURL') or '')
                             if url:
                                 # Prefer 240x240 assets if available
                                 if 'assets.leaguestat.com' in url and '/120x160/' in url:
@@ -2311,52 +2494,6 @@ def skaters_player_image():
 def goalies_player_image():
     """Alias for player image lookup used by Goalies page."""
     return skaters_player_image()
-
-# -------- Data API (reuses report_store) --------
-@app.route('/api/data/pbp')
-def data_pbp():
-    """Return filtered Play-by-Play rows for Data page.
-
-    Accepts same filters as report endpoints, except 'team' means participation (either side).
-    """
-    params = {
-        'team': request.args.get('team','All'),
-        'season': request.args.get('season','All'),
-        'season_state': request.args.get('season_state','All'),
-        'date_from': request.args.get('date_from',''),
-        'date_to': request.args.get('date_to',''),
-        'segment': request.args.get('segment','all'),
-        'strength': request.args.get('strength','All'),
-    }
-    # Multi-select helpers
-    def _get_multi(name):
-        vals = request.args.getlist(name)
-        if len(vals)==1 and ',' in vals[0]:
-            vals = [v for v in vals[0].split(',') if v]
-        return [v for v in vals if v]
-    games = _get_multi('games')
-    if games: params['games'] = ','.join(games)
-    players = _get_multi('players')
-    if players: params['players'] = ','.join(players)
-    opponents = _get_multi('opponents')
-    if opponents: params['opponents'] = ','.join(opponents)
-    periods = _get_multi('periods')
-    if periods: params['periods'] = ','.join(periods)
-    events = _get_multi('events')
-    if events: params['events'] = ','.join(events)
-    strengths_multi = _get_multi('strengths')
-    if strengths_multi: params['strengths_multi'] = ','.join(strengths_multi)
-    goalies = _get_multi('goalies')
-    if goalies: params['goalies'] = ','.join(goalies)
-    onice_multi = _get_multi('onice')
-    if onice_multi: params['onice'] = ','.join(onice_multi)
-    seasons_multi = _get_multi('seasons')
-    if seasons_multi: params['seasons_multi'] = ','.join(seasons_multi)
-    season_states_multi = _get_multi('season_states')
-    if season_states_multi: params['season_states_multi'] = ','.join(season_states_multi)
-    # Execute
-    rows = report_store.pbp_rows(**params)
-    return jsonify({'rows': rows, 'count': len(rows)})
 
 @app.route('/favicon.ico')
 def favicon():
@@ -2384,24 +2521,28 @@ def favicon():
 
 @app.route('/favicon.png')
 def favicon_png():
-    # Serve root-level favicon.png if present (user-provided smaller icon)
-    return send_from_directory(app.root_path, 'favicon.png', mimetype='image/png')
+    # Serve root-level or static favicon.png if present; fallback to PWHL_logo.png
+    if os.path.exists(os.path.join(app.root_path, 'favicon.png')):
+        return send_from_directory(app.root_path, 'favicon.png', mimetype='image/png')
+    static_dir = os.path.join(app.root_path, 'static')
+    if os.path.exists(os.path.join(static_dir, 'favicon.png')):
+        return send_from_directory(static_dir, 'favicon.png', mimetype='image/png')
+    return send_from_directory(static_dir, 'PWHL_logo.png', mimetype='image/png')
 
 @app.route('/game/<int:game_id>')
 def game_page(game_id):
     """Game details page"""
-    return render_template('game.html')
+    return render_template('game.html', game_id=game_id)
 
 @app.route('/api/game/info/<int:game_id>')
 def get_game_info(game_id):
     """Get basic game information for title and display"""
     try:
-        # Search through all seasons to find the game
+        # Search through all cached seasons to find the game
         game_info = None
         
         for season in data_api.all_seasons:
-            games_data = data_api.fetch_schedule_data(season)
-            parsed_games = data_api.parse_games_data(games_data, season)
+            parsed_games = _get_parsed_schedule_games(season)
             
             # Look for the specific game
             for game in parsed_games:
@@ -2472,12 +2613,15 @@ def get_schedule():
                 if season_id in data_api.all_seasons:  # Only fetch if season exists
                     seasons_to_fetch.append(season_id)
     
-    # Fetch and combine data from all relevant seasons
+    # Fetch and combine TTL-cached data from all relevant seasons (parallel on cold miss)
     all_games = []
-    for season_id in seasons_to_fetch:
-        games_data = data_api.fetch_schedule_data(season_id)
-        parsed_games = data_api.parse_games_data(games_data, season_id)
-        all_games.extend(parsed_games)
+    if len(seasons_to_fetch) > 1:
+        with ThreadPoolExecutor(max_workers=min(6, len(seasons_to_fetch))) as ex:
+            for parsed_games in ex.map(_get_parsed_schedule_games, seasons_to_fetch):
+                all_games.extend(parsed_games)
+    else:
+        for season_id in seasons_to_fetch:
+            all_games.extend(_get_parsed_schedule_games(season_id))
     
     # Apply filters
     filtered_games = []
@@ -2545,10 +2689,12 @@ def get_schedule():
 def get_game_summary(game_id):
     """Get game summary/lineup data for a specific game"""
     summary_data = data_api.fetch_game_summary(game_id)
-    
+
     if summary_data is None:
         return jsonify({'error': 'Game summary not found'}), 404
-    
+
+    _normalize_summary_image_urls(summary_data)
+
     return jsonify(summary_data)
 
 @app.route('/api/export/lineups/<int:game_id>.csv')

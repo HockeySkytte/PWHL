@@ -1,0 +1,2102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>PWHL Analytics — Line Tool</title>
+  <link rel="icon" type="image/png" sizes="32x32" href="/favicon.png?v=2">
+  <link rel="icon" href="/favicon.ico?v=2">
+  <link rel="apple-touch-icon" sizes="180x180" href="{{ url_for('static', filename='PWHL_logo.png', v='2') }}">
+  <meta name="theme-color" content="#0B0624">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/pwhl.css') }}?v=5">
+  <style>
+    /* ===================== Line Tool page (Frameless Aurora + NHL-style sidebar) ===================== */
+    .container { display: grid; grid-template-columns: 260px 1fr; gap: 0; padding: 0; align-items: stretch; min-height: calc(100vh - 108px); }
+    .lt-shell { display: grid; gap: 1.1rem; width: 100%; min-width: 0; padding: 1.25rem 1.5rem 2.25rem; align-content: start; }
+
+    .filters .filter-group { margin-bottom: 1rem; }
+    .filters select, .filters input { width: 100%; }
+    .filters .logo-section { margin-top: 1.4rem; padding-top: 1.15rem; border-top: 1px solid rgba(167, 148, 255, 0.14); text-align: center; }
+    .filters .logo-link img { width: 112px; height: auto; }
+
+    /* Frameless Team Hero */
+    .lt-hero {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+      padding: 0 0 0.85rem;
+      border-bottom: 1px solid var(--pwhl-border);
+      flex-wrap: wrap;
+    }
+    .lt-hero-left { display: flex; align-items: center; gap: 0.9rem; min-width: 0; }
+    .lt-hero-logo {
+      width: 50px;
+      height: 50px;
+      object-fit: contain;
+      flex: none;
+      filter: drop-shadow(0 4px 12px rgba(0, 0, 0, 0.45));
+    }
+    .lt-hero-title { font-size: 1.55rem; font-weight: 850; color: #fff; line-height: 1.15; letter-spacing: -0.015em; }
+    .lt-hero-sub { font-size: 0.84rem; color: var(--ink-muted); margin-top: 0.15rem; }
+    .lt-hero-actions { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center; }
+
+    /* Frameless Player Formation Selectors */
+    .lt-selectors-card {
+      background: transparent;
+      border: none;
+      padding: 0.35rem 0 0.25rem;
+    }
+    .lt-selectors-bar { display: flex; align-items: flex-start; justify-content: center; gap: 2rem; flex-wrap: wrap; }
+    .lt-selectors-side { display: flex; flex-direction: column; gap: 0.55rem; align-items: center; }
+    .lt-selectors-label {
+      font-size: 0.68rem;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+      color: var(--ink-faint);
+    }
+    .lt-selectors-label.against { color: #F27D84; }
+    .lt-formation { display: flex; flex-direction: column; align-items: center; gap: 0.8rem; }
+    .lt-formation-row { display: flex; gap: 0.95rem; justify-content: center; flex-wrap: wrap; }
+    .lt-player-slot { display: flex; flex-direction: column; align-items: center; gap: 0.4rem; width: 184px; }
+    .lt-player-slot select { width: 100%; font-size: 0.78rem; padding: 0.44rem 0.6rem; }
+    .lt-headshot {
+      width: 66px;
+      height: 66px;
+      border-radius: 50%;
+      background: rgba(14, 7, 42, 0.75);
+      border: 2px solid rgba(167, 148, 255, 0.28);
+      object-fit: cover;
+      object-position: top center;
+      box-shadow: 0 8px 20px -10px rgba(0, 0, 0, 0.75);
+      transition: border-color 0.18s ease, transform 0.18s ease;
+    }
+    .lt-player-slot:hover .lt-headshot { border-color: var(--pwhl-accent-strong); transform: translateY(-1px); }
+    .lt-vs-panel { display: none; padding-left: 1.75rem; border-left: 1px solid var(--pwhl-border); }
+    .lt-vs-panel.open { display: flex; flex-direction: column; gap: 0.55rem; align-items: center; }
+    .lt-vs-team-slot { display: flex; flex-direction: column; align-items: center; gap: 0.4rem; width: 168px; }
+    .lt-vs-team-logo {
+      width: 64px;
+      height: 64px;
+      border-radius: 50%;
+      background: rgba(14, 7, 42, 0.75);
+      border: 2px solid rgba(225, 93, 100, 0.42);
+      object-fit: contain;
+      padding: 6px;
+    }
+
+    /* Top KPI Strip (lightweight translucent tiles, no heavy borders) */
+    .lt-kpis {
+      display: grid;
+      grid-template-columns: repeat(9, minmax(76px, 1fr));
+      gap: 0.55rem;
+    }
+    @media (max-width: 1180px) { .lt-kpis { grid-template-columns: repeat(auto-fit, minmax(92px, 1fr)); } }
+    .lt-kpi {
+      background: rgba(12, 6, 38, 0.36);
+      border: 1px solid rgba(167, 148, 255, 0.11);
+      border-radius: var(--radius);
+      padding: 0.62rem 0.45rem;
+      text-align: center;
+    }
+    .lt-kpi .kpi-label { font-size: 0.64rem; color: var(--ink-faint); font-weight: 750; text-transform: uppercase; letter-spacing: 0.07em; }
+    .lt-kpi .kpi-value { font-size: 1.25rem; font-weight: 850; margin-top: 0.15rem; color: #fff; font-variant-numeric: tabular-nums; }
+    .lt-kpi .kpi-value.good { color: #6BB4F5; }
+    .lt-kpi .kpi-value.bad { color: #F27D84; }
+
+    /* Sub-tabs (clean NHL-style underline) */
+    .lt-subtabs {
+      display: flex;
+      gap: 0.25rem;
+      border-bottom: 1px solid var(--pwhl-border);
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .lt-subtabs::-webkit-scrollbar { display: none; }
+    .lt-subtab-btn {
+      position: relative;
+      appearance: none;
+      background: transparent;
+      border: none;
+      color: var(--ink-muted);
+      padding: 0.65rem 1.05rem 0.8rem;
+      border-radius: 0;
+      cursor: pointer;
+      font-family: inherit;
+      font-weight: 650;
+      font-size: 0.88rem;
+      white-space: nowrap;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.42rem;
+      transition: color 0.15s ease;
+    }
+    .lt-subtab-btn:hover { color: #fff; }
+    .lt-subtab-btn.active { color: #fff; }
+    .lt-subtab-btn.active::after {
+      content: "";
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 3px;
+      border-radius: 3px 3px 0 0;
+      background: var(--pwhl-accent-strong);
+      box-shadow: 0 0 10px -1px var(--pwhl-glow);
+    }
+
+    /* Frameless Panel */
+    .lt-panel {
+      background: transparent;
+      border: none;
+      padding: 0.25rem 0 0;
+      min-width: 0;
+    }
+    .lt-panel-hd {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.85rem;
+      flex-wrap: wrap;
+      margin-bottom: 0.9rem;
+    }
+    .lt-panel-meta { font-size: 0.96rem; font-weight: 750; color: rgba(255, 255, 255, 0.92); letter-spacing: 0.01em; }
+    .lt-panel-actions { display: flex; gap: 0.45rem; flex-wrap: wrap; align-items: center; }
+
+    /* Controls bar */
+    .lt-controls { display: flex; gap: 0.9rem; align-items: flex-end; flex-wrap: wrap; margin-bottom: 1rem; }
+    .lt-controls label { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.66rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-faint); }
+    .lt-controls select, .lt-controls input[type="number"] { font-size: 0.82rem; padding: 0.44rem 0.6rem; min-width: 120px; }
+
+    .lt-seg-toggle {
+      display: inline-flex;
+      padding: 0.2rem;
+      background: rgba(11, 6, 36, 0.55);
+      border: 1px solid rgba(167, 148, 255, 0.16);
+      border-radius: 0.55rem;
+      gap: 0.2rem;
+    }
+    .lt-seg-toggle button {
+      appearance: none;
+      border: none;
+      background: transparent;
+      color: var(--ink-muted);
+      font-family: inherit;
+      font-size: 0.76rem;
+      font-weight: 700;
+      padding: 0.36rem 0.72rem;
+      border-radius: 0.42rem;
+      cursor: pointer;
+      transition: background-color 0.15s ease, color 0.15s ease;
+    }
+    .lt-seg-toggle button:hover { color: #fff; }
+    .lt-seg-toggle button.active { background: var(--grad-action); color: #fff; }
+
+    /* Heat Map Grid (proportional frameless rinks matching Report) */
+    .lt-heatmap-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) clamp(228px, 18.5vw, 280px) minmax(0, 1fr);
+      grid-template-rows: auto auto;
+      grid-template-areas:
+        "def-hd . off-hd"
+        "def kpi off";
+      column-gap: clamp(0.85rem, 1.3vw, 1.35rem);
+      row-gap: 0.45rem;
+      align-items: stretch;
+      max-width: 1320px;
+      margin: 0 auto;
+    }
+    .lt-hm-title {
+      text-align: center;
+      font-size: 0.85rem;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.09em;
+      color: var(--ink-muted);
+      margin: 0;
+    }
+    .lt-def-hd { grid-area: def-hd; }
+    .lt-off-hd { grid-area: off-hd; }
+    .lt-def-rink { grid-area: def; }
+    .lt-off-rink { grid-area: off; }
+    .lt-hm-rink { position: relative; width: 100%; aspect-ratio: 75 / 85; border-radius: var(--radius); overflow: hidden; background: transparent; border: none; }
+    .lt-hm-rink img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .lt-hm-rink svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+    .lt-hm-rink svg polygon { cursor: pointer; stroke: rgba(15, 8, 42, 0.24); stroke-width: 0.35; transition: stroke 0.12s ease; }
+    .lt-hm-rink svg polygon:hover { stroke: #fff; stroke-width: 0.65; }
+    .lt-hm-rink svg polygon.lt-zone-sel { stroke: #FFD86B !important; stroke-width: 0.95 !important; }
+    .lt-zone-label { font-size: 2.5px; fill: rgba(14, 8, 36, 0.88); font-weight: 900; text-anchor: middle; dominant-baseline: central; pointer-events: none; }
+
+    .lt-hm-kpis {
+      grid-area: kpi;
+      width: 100%;
+      height: 100%;
+      min-height: 0;
+      display: grid;
+      grid-template-rows: repeat(6, minmax(0, 1fr));
+      gap: clamp(0.32rem, 0.5vw, 0.55rem);
+    }
+    .lt-hm-kpi-group {
+      background: rgba(15, 8, 44, 0.55);
+      border: 1px solid rgba(167, 148, 255, 0.14);
+      border-radius: 0.72rem;
+      padding: clamp(0.26rem, 0.45vw, 0.48rem) clamp(0.38rem, 0.55vw, 0.62rem);
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: clamp(0.16rem, 0.3vw, 0.3rem);
+      min-height: 0;
+      text-align: center;
+    }
+    .lt-hm-kpi-group .grp-title {
+      font-size: clamp(0.58rem, 0.65vw, 0.72rem);
+      line-height: 1.15;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--ink-faint);
+      margin: 0;
+    }
+    .lt-hm-kpi-group .grp-row {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: clamp(0.24rem, 0.36vw, 0.4rem);
+      flex: 1;
+      min-height: 0;
+    }
+    .lt-hm-kpi-group .grp-cell {
+      background: rgba(20, 11, 56, 0.65);
+      border: 1px solid rgba(167, 148, 255, 0.12);
+      border-radius: 0.5rem;
+      padding: clamp(0.16rem, 0.28vw, 0.32rem) 0.18rem;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 0.1rem;
+      min-height: 0;
+    }
+    .lt-hm-kpi-group .grp-cell.mid-good { background: rgba(107, 180, 245, 0.14); border-color: rgba(107, 180, 245, 0.42); }
+    .lt-hm-kpi-group .grp-cell.mid-bad { background: rgba(242, 125, 132, 0.14); border-color: rgba(242, 125, 132, 0.42); }
+    .lt-hm-kpi-group .grp-cell .cl {
+      font-size: clamp(0.5rem, 0.55vw, 0.6rem);
+      line-height: 1.1;
+      color: var(--ink-faint);
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+    }
+    .lt-hm-kpi-group .grp-cell .cv {
+      font-size: clamp(0.82rem, 1.02vw, 1.08rem);
+      font-weight: 800;
+      line-height: 1.1;
+      color: rgba(255, 255, 255, 0.96);
+      font-variant-numeric: tabular-nums;
+      margin: 0;
+    }
+    .lt-hm-kpi-group .grp-cell .cv.pct { border-radius: 6px; padding: 0; display: inline-block; }
+    .lt-hm-kpi-group .grp-cell .cv.pct-good { color: #6BB4F5; }
+    .lt-hm-kpi-group .grp-cell .cv.pct-bad { color: #F27D84; }
+
+    .lt-zone-filter-bar { display: flex; justify-content: center; align-items: center; gap: 0.6rem; margin-top: 0.75rem; }
+    .lt-zone-badge { font-size: 0.76rem; color: #FFD86B; font-weight: 700; }
+
+    /* Video Button & Modal */
+    .lt-video-btn {
+      appearance: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.42rem;
+      background: linear-gradient(135deg, #C92A49 0%, #9E1B3A 100%);
+      color: #fff;
+      border: 1px solid rgba(255, 165, 180, 0.4);
+      border-radius: 0.6rem;
+      padding: 0.46rem 0.9rem;
+      font-family: inherit;
+      font-size: 0.82rem;
+      font-weight: 700;
+      cursor: pointer;
+      transition: transform 0.15s ease, opacity 0.15s ease, box-shadow 0.15s ease;
+    }
+    .lt-video-btn:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 8px 20px -8px rgba(201, 42, 73, 0.7); }
+    .lt-video-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+
+    .lt-modal-overlay {
+      display: none;
+      position: fixed;
+      inset: 0;
+      z-index: 2000;
+      background: rgba(6, 3, 20, 0.82);
+      backdrop-filter: blur(6px);
+      align-items: center;
+      justify-content: center;
+      padding: 1rem;
+    }
+    .lt-modal-overlay.open { display: flex; }
+    .lt-video-dialog {
+      width: min(1040px, 100%);
+      background: var(--pwhl-surface-solid);
+      border: 1px solid var(--pwhl-border-strong);
+      border-radius: var(--radius-lg);
+      overflow: hidden;
+      box-shadow: var(--shadow-pop);
+    }
+    .lt-video-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+      padding: 0.8rem 1rem;
+      border-bottom: 1px solid var(--pwhl-border);
+      background: rgba(142, 124, 214, 0.08);
+    }
+    .lt-video-title { font-size: 0.96rem; font-weight: 800; color: #fff; }
+    .lt-video-close {
+      appearance: none;
+      background: rgba(142, 124, 214, 0.14);
+      border: 1px solid var(--pwhl-border);
+      color: var(--ink-body);
+      width: 32px;
+      height: 32px;
+      border-radius: 8px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .lt-video-close:hover { background: rgba(225, 93, 100, 0.28); color: #fff; }
+    .lt-video-frame-wrap { position: relative; width: 100%; padding-top: 56.25%; background: #000; }
+    .lt-video-frame-wrap iframe,
+    .lt-video-frame-wrap > div { position: absolute; inset: 0; width: 100%; height: 100%; border: none; }
+    .lt-video-controls {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      padding: 0.75rem 1rem;
+      flex-wrap: wrap;
+      border-top: 1px solid var(--pwhl-border);
+    }
+    .lt-video-nav { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+    .lt-video-meta { font-size: 0.82rem; color: var(--ink-muted); font-weight: 600; }
+    .lt-video-auto { display: inline-flex; align-items: center; gap: 0.35rem; font-size: 0.78rem; color: var(--ink-body); font-weight: 600; cursor: pointer; margin-left: 0.25rem; }
+
+    /* Tables (WOWY / Versus / Lines) */
+    .lt-table-wrap {
+      overflow: auto;
+      max-height: 68vh;
+      border: 1px solid var(--pwhl-border);
+      border-radius: var(--radius);
+      background: rgba(12, 6, 38, 0.45);
+    }
+    .lt-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 0.82rem; font-variant-numeric: tabular-nums; }
+    .lt-table th { text-align: center; padding: 0.65rem 0.65rem; font-size: 0.66rem; }
+    .lt-table td { text-align: center; padding: 0.52rem 0.65rem; }
+    .lt-table th.player-col, .lt-table td.player-col { text-align: left; min-width: 96px; }
+    .lt-table th.sort-active { color: #fff; box-shadow: inset 0 -2px 0 var(--pwhl-accent-strong); }
+    .lt-table th .sort-ind { margin-left: 3px; opacity: 0.45; font-size: 0.62rem; }
+    .lt-table th.sort-active .sort-ind { opacity: 1; color: var(--pwhl-accent-bright); }
+    .lt-good { color: #6BB4F5 !important; font-weight: 700; }
+    .lt-bad { color: #F27D84 !important; font-weight: 600; font-style: italic; }
+    .lt-row-click { cursor: pointer; }
+    .lt-row-click:hover td { background: rgba(142, 124, 214, 0.18) !important; color: #fff; }
+    .lt-team-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      font-weight: 750;
+      color: #fff;
+    }
+    .lt-team-badge img { width: 18px; height: 18px; object-fit: contain; }
+    .lt-empty { padding: 2rem 1rem; text-align: center; color: var(--ink-faint); font-size: 0.9rem; }
+
+    /* Off-screen PNG export card */
+    .lt-export-surface { position: fixed; left: -12000px; top: 0; width: 1840px; padding: 36px; background: #0B0624; z-index: -1; pointer-events: none; }
+    .lt-export-card {
+      display: grid;
+      gap: 22px;
+      padding: 30px 34px;
+      border-radius: 26px;
+      border: 2px solid rgba(185, 167, 255, 0.25);
+      background:
+        radial-gradient(800px 420px at 0% 0%, var(--exp-glow, rgba(124, 92, 255, 0.28)), transparent 60%),
+        linear-gradient(158deg, #160A3A 0%, #22115C 60%, #110830 100%);
+      color: #fff;
+    }
+    .lt-export-card--heat { width: 1760px; }
+    .lt-export-hd { display: flex; justify-content: space-between; align-items: center; gap: 20px; border-bottom: 1px solid rgba(185, 167, 255, 0.22); padding-bottom: 16px; }
+    .lt-export-title { font-size: 36px; font-weight: 900; color: #fff; }
+    .lt-export-sub { font-size: 21px; font-weight: 700; color: #CDBEFF; margin-top: 4px; }
+    .lt-export-logo { height: 82px; width: auto; object-fit: contain; }
+    .lt-export-players { display: flex; justify-content: center; gap: 28px; flex-wrap: wrap; }
+    .lt-export-player { display: flex; flex-direction: column; align-items: center; gap: 6px; min-width: 140px; }
+    .lt-export-player img { width: 88px; height: 88px; border-radius: 50%; object-fit: cover; object-position: top center; border: 2px solid rgba(185, 167, 255, 0.5); background: #140C38; }
+    .lt-export-player .nm { font-size: 18px; font-weight: 800; text-align: center; }
+    .lt-export-player .pos { font-size: 13px; color: #BCB4DE; text-transform: uppercase; letter-spacing: 0.08em; }
+    .lt-export-card .lt-kpis { gap: 14px !important; }
+    .lt-export-card .lt-kpi { padding: 14px 10px !important; border-radius: 14px !important; background: rgba(12, 6, 38, 0.48) !important; }
+    .lt-export-card .lt-kpi .kpi-label { font-size: 13px !important; }
+    .lt-export-card .lt-kpi .kpi-value { font-size: 30px !important; margin-top: 4px !important; }
+    .lt-export-card .lt-heatmap-grid { max-width: none !important; grid-template-columns: minmax(0, 1fr) 340px minmax(0, 1fr) !important; grid-template-areas: "def-hd . off-hd" "def kpi off" !important; column-gap: 26px !important; row-gap: 10px !important; align-items: stretch !important; }
+    .lt-export-card .lt-hm-title { font-size: 20px !important; margin-bottom: 10px !important; color: rgba(255, 255, 255, 0.94) !important; }
+    .lt-export-card .lt-hm-kpis { display: grid !important; grid-template-columns: 1fr !important; grid-template-rows: repeat(6, minmax(0, 1fr)) !important; gap: 14px !important; height: 100% !important; align-self: stretch !important; }
+    .lt-export-card .lt-hm-kpi-group { padding: 14px 16px !important; border-radius: 14px !important; background: rgba(12, 6, 38, 0.52) !important; display: flex !important; flex-direction: column !important; justify-content: center !important; gap: 8px !important; }
+    .lt-export-card .lt-hm-kpi-group .grp-title { font-size: 16px !important; margin-bottom: 0 !important; letter-spacing: 0.08em !important; }
+    .lt-export-card .lt-hm-kpi-group .grp-row { gap: 8px !important; }
+    .lt-export-card .lt-hm-kpi-group .grp-cell { padding: 10px 6px !important; border-radius: 10px !important; }
+    .lt-export-card .lt-hm-kpi-group .grp-cell .cl { font-size: 13px !important; }
+    .lt-export-card .lt-hm-kpi-group .grp-cell .cv { font-size: 28px !important; margin-top: 2px !important; }
+    .lt-export-card .lt-hm-kpi-group .grp-cell .cv.pct { padding: 0 !important; }
+    .lt-export-card .lt-zone-label { font-size: 3.0px !important; }
+    .lt-export-foot { text-align: right; font-size: 18px; color: rgba(205, 190, 255, 0.82); font-weight: 700; }
+
+    /* Responsive */
+    @media (max-width: 1180px) {
+      .lt-heatmap-grid {
+        grid-template-columns: 1fr 1fr;
+        grid-template-areas:
+          "def-hd off-hd"
+          "def off"
+          "kpi kpi";
+        max-width: none;
+      }
+      .lt-hm-kpis { height: auto; grid-template-rows: auto; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    }
+    @media (max-width: 1080px) {
+      .container { grid-template-columns: 1fr; }
+      .lt-shell { padding: 1rem 1rem 1.75rem; }
+      .lt-vs-panel { padding-left: 0; padding-top: 1rem; border-left: none; border-top: 1px solid var(--pwhl-border); }
+    }
+    @media (hover: none) and (pointer: coarse) and (max-width: 900px) {
+      .tabs { display: none !important; }
+      header { padding: 0.75rem 1rem; }
+      .mobile-actions { display: flex; }
+      aside.panel.filters { display: none; }
+      body.mobile-slicers-open aside.panel.filters { display: block; }
+      .lt-heatmap-grid {
+        grid-template-columns: 1fr;
+        grid-template-areas:
+          "kpi"
+          "def-hd"
+          "def"
+          "off-hd"
+          "off";
+      }
+      .lt-hm-kpis { height: auto; grid-template-rows: auto; grid-template-columns: repeat(2, 1fr); }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <img src="{{ url_for('static', filename='PWHL_logo.png') }}" alt="PWHL" style="height:28px;width:auto;">
+      <span>PWHL Analytics</span>
+    </div>
+    <div class="mobile-actions" aria-label="Mobile controls">
+      <button class="mobile-icon-btn" id="mobileMenuBtn" type="button" aria-label="Menu" aria-expanded="false">
+        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h16"/>
+        </svg>
+      </button>
+      <button class="mobile-icon-btn" id="mobileSlicersBtn" type="button" aria-label="Slicers" aria-expanded="false">
+        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M4 6h16"/><path d="M7 12h10"/><path d="M10 18h4"/>
+        </svg>
+      </button>
+    </div>
+  </header>
+
+  <div class="mobile-menu-backdrop" id="mobileBackdrop" aria-hidden="true"></div>
+  <nav class="mobile-menu-panel" id="mobileMenuPanel" aria-label="Menu" aria-hidden="true">
+    <ul class="mobile-menu-list">
+      <li><a href="/">Schedule</a></li>
+      <li><a href="/report">Report</a></li>
+      <li><a href="/skaters">Skaters</a></li>
+      <li><a href="/goalies">Goalies</a></li>
+      <li><a class="active" href="/line-tool">Line Tool</a></li>
+      <li><a href="/teams">Teams</a></li>
+      <li><a href="/data">Data</a></li>
+      <li><a href="/coffee">Buy me a coffee</a></li>
+    </ul>
+  </nav>
+
+  <div class="tabs">
+    <a class="tab" href="/"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="17" rx="2"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="3" y1="9.5" x2="21" y2="9.5"/></svg> Schedule</a>
+    <a class="tab" href="/report"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="6" y1="20" x2="6" y2="14"/><line x1="12" y1="20" x2="12" y2="8"/><line x1="18" y1="20" x2="18" y2="4"/></svg> Report</a>
+    <a class="tab" href="/skaters"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 21h2.5C9 21 11 18 12 14l1.5-5"/><path d="M14.5 5.5 17 8"/><circle cx="18.5" cy="16.5" r="2.4"/></svg> Skaters</a>
+    <a class="tab" href="/goalies"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3c4.4 0 7.8 2.6 7.8 7.2 0 6-4.2 11-7.8 11.3C8.4 21.2 4.2 16.2 4.2 10.2 4.2 5.6 7.6 3 12 3z"/><path d="M7.2 10.4c.1-3 2.1-5 4.8-5s4.7 2 4.8 5"/><path d="M8.2 13.1h7.6"/><path d="M12 10.6v5.2"/></svg> Goalies</a>
+    <a class="tab active" href="/line-tool"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="7" r="2.2"/><circle cx="12" cy="5.5" r="2.2"/><circle cx="18" cy="7" r="2.2"/><circle cx="8.5" cy="17" r="2.2"/><circle cx="15.5" cy="17" r="2.2"/><path d="M7.8 8.6 10.5 15.2M16.2 8.6 13.5 15.2M8.2 7h1.6M14.2 7h1.6"/></svg> Line Tool</a>
+    <a class="tab" href="/teams"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 4h8v5a4 4 0 0 1-8 0z"/><path d="M8 5H5a2.5 2.5 0 0 0 2.5 2.5H8"/><path d="M16 5h3a2.5 2.5 0 0 1-2.5 2.5H16"/><line x1="12" y1="13" x2="12" y2="17"/><line x1="9" y1="20" x2="15" y2="20"/></svg> Teams</a>
+    <a class="tab" href="/data"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5.5" rx="7.5" ry="2.5"/><path d="M4.5 5.5V18.5c0 1.4 3.4 2.5 7.5 2.5s7.5-1.1 7.5-2.5V5.5"/><path d="M4.5 12c0 1.4 3.4 2.5 7.5 2.5s7.5-1.1 7.5-2.5"/></svg> Data</a>
+    <a class="tab" href="/coffee"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 9h1.5a2.5 2.5 0 0 1 0 5H17"/><path d="M3 9h14v5a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5z"/><line x1="6.5" y1="3.5" x2="6.5" y2="6"/><line x1="10" y1="3.5" x2="10" y2="6"/><line x1="13.5" y1="3.5" x2="13.5" y2="6"/></svg> Buy me a coffee</a>
+  </div>
+
+  <script id="pwhl-teams-json" type="application/json">{{ teams|tojson|safe }}</script>
+
+  <div class="container">
+    <aside class="panel filters">
+      <div class="filter-group">
+        <label class="filter-label" for="ltTeam">Team</label>
+        <select id="ltTeam"></select>
+      </div>
+
+      <div class="filter-group">
+        <label class="filter-label" for="ltSeason">Season</label>
+        <select id="ltSeason">
+          <option value="2025/2026" selected>2025/2026</option>
+        </select>
+      </div>
+
+      <div class="filter-group">
+        <label class="filter-label" for="ltSeasonState">Season State</label>
+        <select id="ltSeasonState">
+          <option value="regular" selected>Regular Season</option>
+          <option value="playoffs">Playoffs</option>
+          <option value="all">All Games</option>
+        </select>
+      </div>
+
+      <div class="filter-group">
+        <label class="filter-label" for="ltStrengthState">Strength State</label>
+        <select id="ltStrengthState">
+          <option value="5v5" selected>5v5</option>
+          <option value="PP">PP (5v4 / 5v3 / 4v3)</option>
+          <option value="SH">SH (4v5 / 3v5 / 3v4)</option>
+          <option value="Other">Other (4v4 / 3v3 / EN)</option>
+          <option value="all">All Strengths</option>
+        </select>
+      </div>
+
+      <div class="filter-group">
+        <label class="filter-label" for="ltRates">Totals / Rates</label>
+        <select id="ltRates">
+          <option value="Totals" selected>Totals</option>
+          <option value="Per60">Per 60</option>
+          <option value="PerGame">Per Game</option>
+        </select>
+      </div>
+
+      <div class="filter-group" style="margin-top:1.1rem; display:flex; gap:0.5rem;">
+        <button id="btnClearPlayers" class="btn btn-secondary" type="button" style="flex:1;">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg>
+          Clear Line
+        </button>
+      </div>
+
+      <div class="logo-section">
+        <a href="https://hockey-statistics.com/" target="_blank" rel="noopener noreferrer" class="logo-link">
+          <img src="{{ url_for('static', filename='Logo.png') }}" alt="Hockey Statistics Logo">
+        </a>
+        <div class="logo-attribution">App by HockeySkytte</div>
+      </div>
+    </aside>
+
+    <main class="lt-shell">
+      <!-- Team Hero Banner -->
+      <div class="lt-hero">
+        <div class="lt-hero-left">
+          <img id="ltHeroLogo" class="lt-hero-logo" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="Team logo">
+          <div>
+            <div id="ltHeroTitle" class="lt-hero-title">PWHL Line Tool</div>
+            <div id="ltHeroSub" class="lt-hero-sub">2025/2026 · Regular Season · 5v5 · Totals</div>
+          </div>
+        </div>
+        <div class="lt-hero-actions">
+          <button class="btn btn-secondary lt-vs-toggle-btn" type="button">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3 4 7l4 4"/><path d="M4 7h16"/><path d="M16 21l4-4-4-4"/><path d="M20 17H4"/></svg>
+            <span class="lt-vs-toggle-text">Show Versus</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Player Formation Selectors -->
+      <div class="lt-selectors-card">
+        <div class="lt-selectors-bar">
+          <div class="lt-selectors-side">
+            <div class="lt-selectors-label">For Lineup</div>
+            <div class="lt-formation">
+              <div class="lt-formation-row">
+                <div class="lt-player-slot">
+                  <img id="ltHead0" class="lt-headshot" src="/api/pwhl/headshot/0.jpg" alt="">
+                  <select id="ltPlayer0"><option value="">— Forward 1 —</option></select>
+                </div>
+                <div class="lt-player-slot">
+                  <img id="ltHead1" class="lt-headshot" src="/api/pwhl/headshot/0.jpg" alt="">
+                  <select id="ltPlayer1"><option value="">— Forward 2 —</option></select>
+                </div>
+                <div class="lt-player-slot">
+                  <img id="ltHead2" class="lt-headshot" src="/api/pwhl/headshot/0.jpg" alt="">
+                  <select id="ltPlayer2"><option value="">— Forward 3 —</option></select>
+                </div>
+              </div>
+              <div class="lt-formation-row">
+                <div class="lt-player-slot">
+                  <img id="ltHead3" class="lt-headshot" src="/api/pwhl/headshot/0.jpg" alt="">
+                  <select id="ltPlayer3"><option value="">— Defense 1 —</option></select>
+                </div>
+                <div class="lt-player-slot">
+                  <img id="ltHead4" class="lt-headshot" src="/api/pwhl/headshot/0.jpg" alt="">
+                  <select id="ltPlayer4"><option value="">— Defense 2 —</option></select>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div id="ltVsPanel" class="lt-vs-panel">
+            <div class="lt-selectors-label against">Against Matchup</div>
+            <div class="lt-vs-team-slot">
+              <img id="ltVsTeamLogo" class="lt-vs-team-logo" src="/static/PWHL_logo.png" alt="Opponent">
+              <select id="ltVsTeam"><option value="">— Any Opponent —</option></select>
+            </div>
+            <div class="lt-formation-row">
+              <div class="lt-player-slot">
+                <img id="ltVsHead0" class="lt-headshot" src="/api/pwhl/headshot/0.jpg" alt="">
+                <select id="ltVsPlayer0"><option value="">— Opponent 1 —</option></select>
+              </div>
+              <div class="lt-player-slot">
+                <img id="ltVsHead1" class="lt-headshot" src="/api/pwhl/headshot/0.jpg" alt="">
+                <select id="ltVsPlayer1"><option value="">— Opponent 2 —</option></select>
+              </div>
+              <div class="lt-player-slot">
+                <img id="ltVsHead2" class="lt-headshot" src="/api/pwhl/headshot/0.jpg" alt="">
+                <select id="ltVsPlayer2"><option value="">— Opponent 3 —</option></select>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- KPI Strip -->
+      <div id="ltKpis" class="lt-kpis"></div>
+
+      <!-- Sub-tabs -->
+      <div class="lt-subtabs" role="tablist" aria-label="Line Tool views">
+        <button class="lt-subtab-btn active" data-tab="heat" type="button" role="tab" aria-selected="true">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><line x1="12" y1="4" x2="12" y2="20"/><circle cx="12" cy="12" r="2.5"/></svg>
+          Heat Map
+        </button>
+        <button class="lt-subtab-btn" data-tab="wowy" type="button" role="tab" aria-selected="false">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="12" r="5"/><circle cx="15" cy="12" r="5"/></svg>
+          WOWY
+        </button>
+        <button class="lt-subtab-btn" data-tab="versus" type="button" role="tab" aria-selected="false">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3 4 7l4 4"/><path d="M4 7h16"/><path d="M16 21l4-4-4-4"/><path d="M20 17H4"/></svg>
+          Versus
+        </button>
+        <button class="lt-subtab-btn" data-tab="fwd" type="button" role="tab" aria-selected="false">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5.5" cy="9" r="2.2"/><circle cx="12" cy="7" r="2.2"/><circle cx="18.5" cy="9" r="2.2"/><path d="M2.5 18c0-2.2 1.6-3.8 3.8-3.8M9 18c0-2.5 1.3-4.2 3-4.2s3 1.7 3 4.2M17.7 14.2c2.2 0 3.8 1.6 3.8 3.8"/></svg>
+          Forward Lines
+        </button>
+        <button class="lt-subtab-btn" data-tab="def" type="button" role="tab" aria-selected="false">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 4.5 6.5v5.8c0 4.6 3.2 8.2 7.5 9.2 4.3-1 7.5-4.6 7.5-9.2V6.5L12 3z"/></svg>
+          Defense Pairs
+        </button>
+      </div>
+
+      <!-- 1. Heat Map Panel -->
+      <section id="ltPanelHeat" class="lt-panel">
+        <div class="lt-panel-hd">
+          <div id="ltHeatSummary" class="lt-panel-meta">On-Ice Zone Heat Map</div>
+          <div class="lt-panel-actions">
+            <button id="ltVideoBtn" class="lt-video-btn" type="button" disabled>
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><polygon points="6,4 20,12 6,20"/></svg>
+              <span id="ltVideoBtnLabel">Video</span>
+            </button>
+            <button id="btnExportHeatPng" class="btn btn-secondary btn-sm" type="button">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              Export PNG
+            </button>
+          </div>
+        </div>
+
+        <div class="lt-controls">
+          <label>Metric
+            <select id="ltHmMetric">
+              <option value="fenwick" selected>Fenwick (Unblocked)</option>
+              <option value="shots">Shots</option>
+              <option value="goals">Goals</option>
+              <option value="xg">Expected Goals (xG)</option>
+            </select>
+          </label>
+          <label>Comparison
+            <select id="ltHmCompare">
+              <option value="value" selected>Raw Volume</option>
+              <option value="league">Vs. League</option>
+              <option value="team">Vs. Team</option>
+            </select>
+          </label>
+          <label>Video Filter
+            <select id="ltVideoFilter">
+              <option value="goals" selected>Goals Only</option>
+              <option value="shots">Shots &amp; Goals</option>
+              <option value="all">All Attempts</option>
+            </select>
+          </label>
+        </div>
+
+        <div id="ltHeatContent" class="lt-heatmap-grid">
+          <div class="lt-hm-title lt-def-hd">Defensive Zone (Against)</div>
+          <div class="lt-hm-title lt-off-hd">Offensive Zone (For)</div>
+          <div class="lt-hm-rink lt-def-rink">
+            <img src="/static/hockey-rink-half.png" alt="Defensive Zone" style="transform:scaleX(-1);">
+            <svg id="ltDzSvg" viewBox="-100 -42.5 75 85" preserveAspectRatio="xMidYMid meet"></svg>
+          </div>
+          <div id="ltHeatKpis" class="lt-hm-kpis"></div>
+          <div class="lt-hm-rink lt-off-rink">
+            <img src="/static/hockey-rink-half.png" alt="Offensive Zone">
+            <svg id="ltOzSvg" viewBox="25 -42.5 75 85" preserveAspectRatio="xMidYMid meet"></svg>
+          </div>
+        </div>
+        <div id="ltHeatEmpty" class="lt-empty">Loading tracked shifts and play-by-play…</div>
+        <div id="ltZoneFilterBar" class="lt-zone-filter-bar" style="display:none;">
+          <span id="ltZoneBadge" class="lt-zone-badge"></span>
+          <button id="ltZoneClear" class="btn btn-secondary btn-sm" type="button">Clear Zone Selection</button>
+        </div>
+      </section>
+
+      <!-- 2. WOWY Panel -->
+      <section id="ltPanelWowy" class="lt-panel" style="display:none;">
+        <div class="lt-panel-hd">
+          <div id="ltWowySummary" class="lt-panel-meta">With Or Without You (WOWY)</div>
+          <div class="lt-panel-actions">
+            <button id="btnExportWowyPng" class="btn btn-secondary btn-sm" type="button">Export PNG</button>
+            <button id="btnExportWowyCsv" class="btn btn-secondary btn-sm" type="button">Export CSV</button>
+          </div>
+        </div>
+        <div class="lt-controls">
+          <label>Perspective
+            <select id="ltWowyPersp"></select>
+          </label>
+          <div class="lt-seg-toggle" role="group" aria-label="With or without">
+            <button id="ltWowyWith" class="active" type="button">With</button>
+            <button id="ltWowyWithout" type="button">Without</button>
+          </div>
+          <div class="lt-seg-toggle" role="group" aria-label="Stats mode">
+            <button id="ltWowyOnIce" class="active" type="button">On-Ice Stats</button>
+            <button id="ltWowyIndiv" type="button">Individual Stats</button>
+          </div>
+        </div>
+        <div id="ltWowyTableWrap" class="lt-table-wrap"></div>
+        <div id="ltWowyEmpty" class="lt-empty">Select at least one player to view WOWY combinations.</div>
+      </section>
+
+      <!-- 3. Versus Panel -->
+      <section id="ltPanelVersus" class="lt-panel" style="display:none;">
+        <div class="lt-panel-hd">
+          <div id="ltVersusSummary" class="lt-panel-meta">Matchup Splits (Versus)</div>
+          <div class="lt-panel-actions">
+            <button class="btn btn-secondary btn-sm lt-vs-toggle-btn" type="button"><span class="lt-vs-toggle-text">Show Versus</span></button>
+            <button id="btnExportVersusPng" class="btn btn-secondary btn-sm" type="button">Export PNG</button>
+            <button id="btnExportVersusCsv" class="btn btn-secondary btn-sm" type="button">Export CSV</button>
+          </div>
+        </div>
+        <div id="ltVersusTableWrap" class="lt-table-wrap"></div>
+        <div id="ltVersusEmpty" class="lt-empty">Click "Show Versus" and choose an opponent team to compare splits.</div>
+      </section>
+
+      <!-- 4. Forward Lines Panel -->
+      <section id="ltPanelFwd" class="lt-panel" style="display:none;">
+        <div class="lt-panel-hd">
+          <div class="lt-panel-meta">Forward Line Combinations <span style="font-weight:500;color:var(--ink-faint);font-size:0.78rem;">(click any row to load into formation)</span></div>
+          <div class="lt-panel-actions">
+            <button id="btnExportFwdPng" class="btn btn-secondary btn-sm" type="button">Export PNG</button>
+            <button id="btnExportFwdCsv" class="btn btn-secondary btn-sm" type="button">Export CSV</button>
+          </div>
+        </div>
+        <div class="lt-controls">
+          <label>Min TOI (min)
+            <input id="ltFwdMinToi" type="number" value="10" min="0" step="1" style="width:92px;">
+          </label>
+          <div class="lt-seg-toggle" role="group" aria-label="Forward scope">
+            <button id="ltFwdScopeTeam" class="active" type="button">Team</button>
+            <button id="ltFwdScopeLeague" type="button">League</button>
+          </div>
+        </div>
+        <div id="ltFwdTableWrap" class="lt-table-wrap"></div>
+        <div id="ltFwdEmpty" class="lt-empty">Loading forward line combinations…</div>
+      </section>
+
+      <!-- 5. Defense Pairs Panel -->
+      <section id="ltPanelDef" class="lt-panel" style="display:none;">
+        <div class="lt-panel-hd">
+          <div class="lt-panel-meta">Defense Pair Combinations <span style="font-weight:500;color:var(--ink-faint);font-size:0.78rem;">(click any row to load into formation)</span></div>
+          <div class="lt-panel-actions">
+            <button id="btnExportDefPng" class="btn btn-secondary btn-sm" type="button">Export PNG</button>
+            <button id="btnExportDefCsv" class="btn btn-secondary btn-sm" type="button">Export CSV</button>
+          </div>
+        </div>
+        <div class="lt-controls">
+          <label>Min TOI (min)
+            <input id="ltDefMinToi" type="number" value="10" min="0" step="1" style="width:92px;">
+          </label>
+          <div class="lt-seg-toggle" role="group" aria-label="Defense scope">
+            <button id="ltDefScopeTeam" class="active" type="button">Team</button>
+            <button id="ltDefScopeLeague" type="button">League</button>
+          </div>
+        </div>
+        <div id="ltDefTableWrap" class="lt-table-wrap"></div>
+        <div id="ltDefEmpty" class="lt-empty">Loading defense pair combinations…</div>
+      </section>
+    </main>
+  </div>
+
+  <!-- YouTube Video Clip Overlay -->
+  <div id="ltVideoOverlay" class="lt-modal-overlay" role="dialog" aria-modal="true" aria-labelledby="ltVideoTitle">
+    <div class="lt-video-dialog">
+      <div class="lt-video-header">
+        <div id="ltVideoTitle" class="lt-video-title">Video Clips</div>
+        <button id="ltVideoClose" class="lt-video-close" type="button" aria-label="Close">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div class="lt-video-frame-wrap" id="ltVideoFrameWrap">
+        <div id="ltVideoPlayerHost"></div>
+      </div>
+      <div class="lt-video-controls">
+        <div class="lt-video-nav">
+          <button id="ltVideoPrev" class="btn btn-secondary btn-sm" type="button">Prev</button>
+          <button id="ltVideoReplay" class="btn btn-secondary btn-sm" type="button">Replay</button>
+          <button id="ltVideoNext" class="btn btn-secondary btn-sm" type="button">Next</button>
+          <label class="lt-video-auto"><input id="ltVideoAutoNext" type="checkbox" checked> Auto-next</label>
+          <span id="ltVideoCounter" class="lt-video-meta"></span>
+        </div>
+        <div id="ltVideoDesc" class="lt-video-meta"></div>
+      </div>
+    </div>
+  </div>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+  <script>
+  (function(){
+    // Mobile toggles
+    const menuBtn = document.getElementById('mobileMenuBtn');
+    const slicersBtn = document.getElementById('mobileSlicersBtn');
+    const backdrop = document.getElementById('mobileBackdrop');
+    const menuPanel = document.getElementById('mobileMenuPanel');
+    function setMenuOpen(open){
+      document.body.classList.toggle('mobile-menu-open', open);
+      menuBtn?.classList.toggle('active', open);
+      menuBtn?.setAttribute('aria-expanded', open ? 'true' : 'false');
+      menuPanel?.setAttribute('aria-hidden', open ? 'false' : 'true');
+    }
+    function setSlicersOpen(open){
+      document.body.classList.toggle('mobile-slicers-open', open);
+      slicersBtn?.classList.toggle('active', open);
+      slicersBtn?.setAttribute('aria-expanded', open ? 'true' : 'false');
+    }
+    menuBtn?.addEventListener('click', () => { setSlicersOpen(false); setMenuOpen(!document.body.classList.contains('mobile-menu-open')); });
+    slicersBtn?.addEventListener('click', () => { setMenuOpen(false); setSlicersOpen(!document.body.classList.contains('mobile-slicers-open')); });
+    backdrop?.addEventListener('click', () => { setMenuOpen(false); setSlicersOpen(false); });
+
+    // State & elements
+    const TEAMS = JSON.parse(document.getElementById('pwhl-teams-json')?.textContent || '[]');
+    const TEAM_BY_CODE = Object.fromEntries(TEAMS.map(t => [t.code, t]));
+    const ltTeam = document.getElementById('ltTeam');
+    const ltSeason = document.getElementById('ltSeason');
+    const ltSeasonState = document.getElementById('ltSeasonState');
+    const ltStrengthState = document.getElementById('ltStrengthState');
+    const ltRates = document.getElementById('ltRates');
+    const ltHeroLogo = document.getElementById('ltHeroLogo');
+    const ltHeroTitle = document.getElementById('ltHeroTitle');
+    const ltHeroSub = document.getElementById('ltHeroSub');
+    const ltKpis = document.getElementById('ltKpis');
+    const ltHeatKpis = document.getElementById('ltHeatKpis');
+    const ltHeatContent = document.getElementById('ltHeatContent');
+    const ltHeatEmpty = document.getElementById('ltHeatEmpty');
+    const ltOzSvg = document.getElementById('ltOzSvg');
+    const ltDzSvg = document.getElementById('ltDzSvg');
+    const ltHmMetric = document.getElementById('ltHmMetric');
+    const ltHmCompare = document.getElementById('ltHmCompare');
+    const ltVideoFilter = document.getElementById('ltVideoFilter');
+    const ltZoneFilterBar = document.getElementById('ltZoneFilterBar');
+    const ltZoneBadge = document.getElementById('ltZoneBadge');
+    const ltZoneClear = document.getElementById('ltZoneClear');
+    const ltVsPanel = document.getElementById('ltVsPanel');
+    const ltVsTeam = document.getElementById('ltVsTeam');
+    const ltVsTeamLogo = document.getElementById('ltVsTeamLogo');
+    const playerSelects = [0,1,2,3,4].map(i => document.getElementById(`ltPlayer${i}`));
+    const headshots = [0,1,2,3,4].map(i => document.getElementById(`ltHead${i}`));
+    const vsPlayerSelects = [0,1,2].map(i => document.getElementById(`ltVsPlayer${i}`));
+    const vsHeadshots = [0,1,2].map(i => document.getElementById(`ltVsHead${i}`));
+
+    const panels = {
+      heat: document.getElementById('ltPanelHeat'),
+      wowy: document.getElementById('ltPanelWowy'),
+      versus: document.getElementById('ltPanelVersus'),
+      fwd: document.getElementById('ltPanelFwd'),
+      def: document.getElementById('ltPanelDef'),
+    };
+    const subtabBtns = Array.from(document.querySelectorAll('.lt-subtab-btn'));
+
+    let activeTab = 'heat';
+    let playersList = [];
+    let vsPlayersList = [];
+    let geoJson = null;
+    let heatData = null;
+    let wowyData = null;
+    let versusData = null;
+    let fwdData = null;
+    let defData = null;
+    let selectedZones = new Set();
+    let vsOpen = false;
+    let wowyModeWith = true;
+    let wowyModeOnIce = true;
+    let fwdScope = 'team';
+    let defScope = 'team';
+    let sortState = { wowy: { col: -1, asc: false }, versus: { col: -1, asc: false }, fwd: { col: -1, asc: false }, def: { col: -1, asc: false } };
+    let reqVer = 0;
+
+    function hexRgba(hex, a){
+      let h = String(hex || '#8E7CD6').replace('#', '');
+      if(h.length === 3) h = h.split('').map(c => c + c).join('');
+      const r = parseInt(h.slice(0,2), 16) || 142;
+      const g = parseInt(h.slice(2,4), 16) || 124;
+      const b = parseInt(h.slice(4,6), 16) || 214;
+      return `rgba(${r},${g},${b},${a})`;
+    }
+
+    function applyTeamTheme(){
+      const t = TEAM_BY_CODE[ltTeam.value] || TEAMS[0];
+      if(!t) return;
+      const root = document.documentElement;
+      root.style.setProperty('--team-color', t.color || '#8E7CD6');
+      root.style.setProperty('--team-glow', hexRgba(t.color, 0.32));
+      root.style.setProperty('--team-border', hexRgba(t.color, 0.48));
+      ltHeroLogo.src = `/api/pwhl/team-logo/${encodeURIComponent(t.code)}.png`;
+      ltHeroLogo.alt = t.name;
+      ltHeroTitle.textContent = `${t.name} — Line Tool`;
+      updateSummaryText();
+    }
+
+    function updateSummaryText(){
+      const ssTxt = ltSeasonState.selectedOptions[0]?.textContent || 'Regular Season';
+      const stTxt = ltStrengthState.selectedOptions[0]?.textContent || '5v5';
+      const rTxt = ltRates.selectedOptions[0]?.textContent || 'Totals';
+      const pids = selectedPids();
+      const pNames = pids.map(id => (playersList.find(p => p.id === id)?.name || `#${id}`).split(' ').pop());
+      const lineStr = pNames.length ? pNames.join(' · ') : 'Full Team';
+      ltHeroSub.textContent = `${ltSeason.value} · ${ssTxt} · ${stTxt} · ${rTxt} · ${lineStr}`;
+      document.getElementById('ltHeatSummary').textContent = `${lineStr} — ${ssTxt} · ${stTxt}`;
+      document.getElementById('ltWowySummary').textContent = `WOWY · ${lineStr} · ${ssTxt} · ${stTxt}`;
+      const vt = ltVsTeam.value;
+      document.getElementById('ltVersusSummary').textContent = vt ? `${lineStr} vs ${TEAM_BY_CODE[vt]?.name || vt}` : 'Matchup Splits (Versus)';
+    }
+
+    function selectedPids(){ return playerSelects.map(s => s.value).filter(Boolean); }
+    function selectedVsPids(){ return vsOpen ? vsPlayerSelects.map(s => s.value).filter(Boolean) : []; }
+
+    function fmtToi(min){
+      const m = Math.floor(min || 0);
+      const s = Math.round(((min || 0) - m) * 60);
+      return `${m}:${String(s).padStart(2, '0')}`;
+    }
+
+    function rateVal(val, toiMin, gp, isFloat){
+      const mode = ltRates.value;
+      if(mode === 'Per60'){
+        const t60 = Math.max(toiMin || 0, 0.001) / 60;
+        return (Number(val || 0) / t60).toFixed(2);
+      }
+      if(mode === 'PerGame'){
+        return (Number(val || 0) / Math.max(gp || 1, 1)).toFixed(2);
+      }
+      return isFloat ? Number(val || 0).toFixed(2) : Number(val || 0);
+    }
+
+    function populateTeams(){
+      ltTeam.innerHTML = TEAMS.map(t => `<option value="${t.code}">${t.name}</option>`).join('');
+      ltVsTeam.innerHTML = '<option value="">— Any Opponent —</option>' + TEAMS.map(t => `<option value="${t.code}">${t.name}</option>`).join('');
+      const saved = localStorage.getItem('pwhl_lt_team');
+      if(saved && TEAM_BY_CODE[saved]) ltTeam.value = saved;
+      else if(TEAM_BY_CODE['MTL']) ltTeam.value = 'MTL';
+      applyTeamTheme();
+    }
+
+    function sortForSlot(list, slotIdx){
+      const isDefSlot = slotIdx >= 3;
+      const isDef = p => ['D','LD','RD'].includes((p.position || '').toUpperCase());
+      const isFwd = p => ['C','F','LW','RW','L','R'].includes((p.position || '').toUpperCase());
+      return list.slice().sort((a, b) => {
+        const ra = isDefSlot ? (isDef(a) ? 0 : isFwd(a) ? 1 : 2) : (isFwd(a) ? 0 : isDef(a) ? 1 : 2);
+        const rb = isDefSlot ? (isDef(b) ? 0 : isFwd(b) ? 1 : 2) : (isFwd(b) ? 0 : isDef(b) ? 1 : 2);
+        return ra !== rb ? ra - rb : a.name.localeCompare(b.name);
+      });
+    }
+
+    function updateHeadshots(){
+      playerSelects.forEach((sel, i) => {
+        const pid = sel.value || '0';
+        headshots[i].src = `/api/pwhl/headshot/${encodeURIComponent(pid)}.jpg`;
+      });
+    }
+    function updateVsHeadshots(){
+      const vt = ltVsTeam.value;
+      ltVsTeamLogo.src = vt ? `/api/pwhl/team-logo/${encodeURIComponent(vt)}.png` : '/static/PWHL_logo.png';
+      vsPlayerSelects.forEach((sel, i) => {
+        const pid = sel.value || '0';
+        vsHeadshots[i].src = `/api/pwhl/headshot/${encodeURIComponent(pid)}.jpg`;
+      });
+    }
+
+    async function loadPlayers(preserveSelection){
+      const prev = preserveSelection ? playerSelects.map(s => s.value) : ['', '', '', '', ''];
+      const r = await fetch(`/api/line-tool/players?team=${encodeURIComponent(ltTeam.value)}&season=${encodeURIComponent(ltSeason.value)}`);
+      const j = await r.json();
+      playersList = j.players || [];
+      const placeholders = ['— Forward 1 —','— Forward 2 —','— Forward 3 —','— Defense 1 —','— Defense 2 —'];
+      playerSelects.forEach((sel, idx) => {
+        const sorted = sortForSlot(playersList, idx);
+        sel.innerHTML = `<option value="">${placeholders[idx]}</option>` + sorted.map(p =>
+          `<option value="${p.id}">#${p.jersey || '?'} ${p.name} (${p.position || '?'})</option>`
+        ).join('');
+        if(prev[idx] && sorted.some(p => p.id === prev[idx])) sel.value = prev[idx];
+      });
+      updateHeadshots();
+      populateWowyPersp();
+    }
+
+    async function loadVsPlayers(){
+      const vt = ltVsTeam.value;
+      if(!vt){
+        vsPlayersList = [];
+        vsPlayerSelects.forEach((sel, i) => { sel.innerHTML = `<option value="">— Opponent ${i+1} —</option>`; });
+        updateVsHeadshots();
+        return;
+      }
+      const r = await fetch(`/api/line-tool/players?team=${encodeURIComponent(vt)}&season=${encodeURIComponent(ltSeason.value)}`);
+      const j = await r.json();
+      vsPlayersList = j.players || [];
+      vsPlayerSelects.forEach((sel, i) => {
+        sel.innerHTML = `<option value="">— Opponent ${i+1} —</option>` + vsPlayersList.map(p =>
+          `<option value="${p.id}">#${p.jersey || '?'} ${p.name} (${p.position || '?'})</option>`
+        ).join('');
+      });
+      updateVsHeadshots();
+    }
+
+    function populateWowyPersp(){
+      const sel = document.getElementById('ltWowyPersp');
+      const cur = sel.value;
+      const pids = selectedPids();
+      sel.innerHTML = pids.map(pid => {
+        const p = playersList.find(x => x.id === pid);
+        return `<option value="${pid}">${p ? p.name : '#' + pid}</option>`;
+      }).join('');
+      if(cur && pids.includes(cur)) sel.value = cur;
+    }
+
+    function buildCommonQuery(){
+      const p = new URLSearchParams({
+        team: ltTeam.value,
+        season: ltSeason.value,
+        seasonState: ltSeasonState.value,
+        strengthState: ltStrengthState.value,
+      });
+      const pids = selectedPids();
+      if(pids.length) p.set('players', pids.join(','));
+      if(vsOpen && ltVsTeam.value){
+        p.set('vs_team', ltVsTeam.value);
+        const vp = selectedVsPids();
+        if(vp.length) p.set('vs_players', vp.join(','));
+      }
+      return p.toString();
+    }
+
+    async function fetchMainData(){
+      const ver = ++reqVer;
+      ltHeatContent.style.display = 'none';
+      ltHeatEmpty.style.display = '';
+      ltHeatEmpty.textContent = 'Loading tracked shifts & shot data…';
+      updateSummaryText();
+      try {
+        const r = await fetch(`/api/line-tool/data?${buildCommonQuery()}`, { cache: 'no-store' });
+        if(ver !== reqVer) return;
+        heatData = await r.json();
+      } catch(e) {
+        if(ver !== reqVer) return;
+        heatData = null;
+      }
+      selectedZones.clear();
+      updateZoneBar();
+      renderKpis();
+      renderHeatMap();
+      if(activeTab === 'wowy') fetchWowy();
+      if(activeTab === 'versus') fetchVersus();
+    }
+
+    function getZoneFilteredData(){
+      const d = heatData;
+      if(!d || !d.gp || !selectedZones.size) return d;
+      const oz = d.ozDetail || {}, dz = d.dzDetail || {};
+      let cf=0, ff=0, sf=0, gf=0, xgf=0, ca=0, fa=0, sa=0, ga=0, xga=0;
+      for(const z of selectedZones){
+        if(oz[z]){ cf += oz[z].count; ff += oz[z].fenwick; sf += oz[z].shots; gf += oz[z].goals; xgf += oz[z].xg; }
+        if(dz[z]){ ca += dz[z].count; fa += dz[z].fenwick; sa += dz[z].shots; ga += dz[z].goals; xga += dz[z].xg; }
+      }
+      const pct = (a, b) => (a + b > 0 ? (100 * a / (a + b)) : 0);
+      const shPct = sf > 0 ? 100 * gf / sf : 0;
+      const svPct = sa > 0 ? 100 * (1 - ga / sa) : 0;
+      return {
+        ...d, cf, ca, ff, fa, sf, sa, gf, ga, xgf, xga,
+        cfPct: pct(cf, ca), ffPct: pct(ff, fa), sfPct: pct(sf, sa),
+        gfPct: pct(gf, ga), xgfPct: pct(xgf, xga),
+        shPct, svPct, pdo: (sf > 0 || sa > 0) ? (shPct + svPct) : 0,
+      };
+    }
+
+    function renderKpis(){
+      const d = getZoneFilteredData();
+      if(!d || !d.gp){ ltKpis.innerHTML = ''; return; }
+      const pCls = (v, th) => v > th ? 'good' : v < th ? 'bad' : '';
+      const cards = [
+        { l: 'GP', v: d.gp },
+        { l: 'TOI', v: fmtToi(d.toi) },
+        { l: 'GF', v: rateVal(d.gf, d.toi, d.gp, false) },
+        { l: 'GA', v: rateVal(d.ga, d.toi, d.gp, false) },
+        { l: 'GF%', v: Number(d.gfPct).toFixed(1), cls: pCls(d.gfPct, 50) },
+        { l: 'xGF', v: rateVal(d.xgf, d.toi, d.gp, true) },
+        { l: 'xGA', v: rateVal(d.xga, d.toi, d.gp, true) },
+        { l: 'xGF%', v: Number(d.xgfPct).toFixed(1), cls: pCls(d.xgfPct, 50) },
+        { l: 'PDO', v: Number(d.pdo).toFixed(1), cls: pCls(d.pdo, 100) },
+      ];
+      ltKpis.innerHTML = cards.map(c =>
+        `<div class="lt-kpi"><div class="kpi-label">${c.l}</div><div class="kpi-value ${c.cls||''}">${c.v}</div></div>`
+      ).join('');
+    }
+
+    function renderHeatKpis(){
+      const d = getZoneFilteredData();
+      if(!d || !d.gp){ ltHeatKpis.innerHTML = ''; return; }
+      const pCls = (v, th) => v > th ? 'pct pct-good' : v < th ? 'pct pct-bad' : 'pct';
+      const groups = [
+        { title: 'Corsi', items: [{ l:'CA', v: rateVal(d.ca, d.toi, d.gp, false) }, { l:'CF%', v: Number(d.cfPct).toFixed(1), cls: pCls(d.cfPct, 50) }, { l:'CF', v: rateVal(d.cf, d.toi, d.gp, false) }] },
+        { title: 'Fenwick', items: [{ l:'FA', v: rateVal(d.fa, d.toi, d.gp, false) }, { l:'FF%', v: Number(d.ffPct).toFixed(1), cls: pCls(d.ffPct, 50) }, { l:'FF', v: rateVal(d.ff, d.toi, d.gp, false) }] },
+        { title: 'Shots', items: [{ l:'SA', v: rateVal(d.sa, d.toi, d.gp, false) }, { l:'SF%', v: Number(d.sfPct).toFixed(1), cls: pCls(d.sfPct, 50) }, { l:'SF', v: rateVal(d.sf, d.toi, d.gp, false) }] },
+        { title: 'Expected Goals', items: [{ l:'xGA', v: rateVal(d.xga, d.toi, d.gp, true) }, { l:'xGF%', v: Number(d.xgfPct).toFixed(1), cls: pCls(d.xgfPct, 50) }, { l:'xGF', v: rateVal(d.xgf, d.toi, d.gp, true) }] },
+        { title: 'Goals', items: [{ l:'GA', v: rateVal(d.ga, d.toi, d.gp, false) }, { l:'GF%', v: Number(d.gfPct).toFixed(1), cls: pCls(d.gfPct, 50) }, { l:'GF', v: rateVal(d.gf, d.toi, d.gp, false) }] },
+        { title: 'PDO', items: [{ l:'Sv%', v: Number(d.svPct).toFixed(1) }, { l:'PDO', v: Number(d.pdo).toFixed(1), cls: pCls(d.pdo, 100) }, { l:'Sh%', v: Number(d.shPct).toFixed(1) }] },
+      ];
+      ltHeatKpis.innerHTML = groups.map(g => `
+        <div class="lt-hm-kpi-group">
+          <div class="grp-title">${g.title}</div>
+          <div class="grp-row">${g.items.map(it => {
+            const cellCls = it.cls?.includes('pct-good') ? 'mid-good' : it.cls?.includes('pct-bad') ? 'mid-bad' : '';
+            return `<div class="grp-cell ${cellCls}"><div class="cl">${it.l}</div><div class="cv ${it.cls||''}">${it.v}</div></div>`;
+          }).join('')}</div>
+        </div>
+      `).join('');
+    }
+
+    function heatColorVolume(t){
+      if(t <= 0) return 'rgba(200, 215, 238, 0.10)';
+      // Clean blue volume gradient matching NHL App (#5B9BD5)
+      const r = Math.round(255 - (255 - 91) * t);
+      const g = Math.round(255 - (255 - 155) * t);
+      const b = Math.round(255 - (255 - 213) * t);
+      const a = 0.18 + 0.66 * t;
+      return `rgba(${r},${g},${b},${a})`;
+    }
+
+    function heatColorDiverging(ratio){
+      const t = Math.max(0, Math.min(1, ratio));
+      if(t <= 0.5){
+        const s = t / 0.5;
+        const r = Math.round(225 + (255 - 225) * s);
+        const g = Math.round(93 + (255 - 93) * s);
+        const b = Math.round(100 + (255 - 100) * s);
+        return `rgba(${r},${g},${b},${0.74 - 0.48 * s})`;
+      } else {
+        const s = (t - 0.5) / 0.5;
+        const r = Math.round(255 - (255 - 92) * s);
+        const g = Math.round(255 - (255 - 178) * s);
+        const b = Math.round(255 - (255 - 235) * s);
+        return `rgba(${r},${g},${b},${0.26 + 0.52 * s})`;
+      }
+    }
+
+    function zoneMetric(detail, id, metric){
+      const x = detail?.[id];
+      if(!x) return 0;
+      return metric === 'fenwick' ? (x.fenwick || 0) : metric === 'shots' ? (x.shots || 0) : metric === 'goals' ? (x.goals || 0) : (x.xg || 0);
+    }
+
+    function renderZoneSvg(svg, features, zoneVals, opts){
+      svg.innerHTML = '';
+      const { metric, compare, playerToi, avgVals, avgToi, isDz } = opts;
+      const maxVal = Math.max(...Object.values(zoneVals), 0.001);
+      const CORNERS = new Set(['O01','O02','O03','O04','O10','D01','D02','D03','D04','D10']);
+      for(const f of features){
+        const id = f.id || f.properties?.id || '';
+        const coords = f.geometry?.coordinates?.[0];
+        if(!coords) continue;
+        const val = zoneVals[id] || 0;
+        let fill;
+        if(compare === 'value'){
+          fill = heatColorVolume(val / maxVal);
+        } else if(CORNERS.has(id)){
+          fill = 'rgba(255,255,255,0.08)';
+        } else {
+          const p60 = playerToi > 0 ? val * 60 / playerToi : 0;
+          const a60 = avgToi > 0 ? (avgVals?.[id] || 0) * 60 / avgToi : 0;
+          let ratio = (p60 + a60 > 0) ? p60 / (p60 + a60) : 0.5;
+          ratio = (Math.max(0.2, Math.min(0.8, ratio)) - 0.2) / 0.6;
+          if(isDz) ratio = 1 - ratio;
+          fill = heatColorDiverging(ratio);
+        }
+        const poly = document.createElementNS('http://www.w3.org/2000/svg', 'polygon');
+        poly.setAttribute('points', coords.map(([x, y]) => `${x},${-y}`).join(' '));
+        poly.setAttribute('fill', fill);
+        poly.dataset.zoneId = id;
+        if(selectedZones.has(id)) poly.classList.add('lt-zone-sel');
+        poly.addEventListener('click', () => toggleZone(id));
+        svg.appendChild(poly);
+
+        const xs = coords.map(c => c[0]), ys = coords.map(c => c[1]);
+        let cx = (id.endsWith('04') || id.endsWith('10')) ? xs.reduce((a,b)=>a+b,0)/xs.length : (Math.min(...xs)+Math.max(...xs))/2;
+        let cy = (id.endsWith('04') || id.endsWith('10')) ? ys.reduce((a,b)=>a+b,0)/ys.length : (Math.min(...ys)+Math.max(...ys))/2;
+        if(Math.abs(Math.max(...xs)) >= 99) cx = Math.max(...xs) > 0 ? Math.min(cx, 92) : Math.max(cx, -92);
+        if(Math.min(...ys) <= -41) cy = Math.max(cy, -38);
+        if(Math.max(...ys) >= 41) cy = Math.min(cy, 38);
+
+        const txt = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+        txt.setAttribute('x', cx);
+        txt.setAttribute('y', -cy);
+        txt.setAttribute('class', 'lt-zone-label');
+        txt.textContent = metric === 'xg' ? (val > 0 ? val.toFixed(1) : '0') : val;
+        svg.appendChild(txt);
+      }
+    }
+
+    function toggleZone(id){
+      const paired = (id.startsWith('O') ? 'D' : 'O') + id.slice(1);
+      if(selectedZones.has(id)){ selectedZones.delete(id); selectedZones.delete(paired); }
+      else { selectedZones.add(id); selectedZones.add(paired); }
+      document.querySelectorAll('#ltOzSvg polygon, #ltDzSvg polygon').forEach(p => {
+        p.classList.toggle('lt-zone-sel', selectedZones.has(p.dataset.zoneId));
+      });
+      updateZoneBar();
+      renderKpis();
+      renderHeatKpis();
+      updateVideoBtn();
+    }
+
+    function updateZoneBar(){
+      if(!selectedZones.size){ ltZoneFilterBar.style.display = 'none'; return; }
+      ltZoneFilterBar.style.display = 'flex';
+      const ozIds = Array.from(selectedZones).filter(z => z.startsWith('O')).sort();
+      ltZoneBadge.textContent = `Filtered to ${ozIds.length} zone${ozIds.length > 1 ? 's' : ''}: ${ozIds.join(', ')}`;
+    }
+
+    function renderHeatMap(){
+      const d = heatData;
+      const ok = !!(d && d.gp > 0 && geoJson);
+      ltHeatContent.style.display = ok ? '' : 'none';
+      ltHeatEmpty.style.display = ok ? 'none' : '';
+      if(!ok){
+        ltHeatEmpty.textContent = d ? 'No shifts found for this combination and filter.' : 'Unable to load Line Tool data.';
+        updateVideoBtn();
+        return;
+      }
+      const metric = ltHmMetric.value;
+      const compare = ltHmCompare.value;
+      const ozVals = {}, dzVals = {};
+      Object.keys(d.ozDetail || {}).forEach(z => ozVals[z] = zoneMetric(d.ozDetail, z, metric));
+      Object.keys(d.dzDetail || {}).forEach(z => dzVals[z] = zoneMetric(d.dzDetail, z, metric));
+
+      let ozAvg = null, dzAvg = null, avgToi = 0;
+      if(compare === 'team'){
+        ozAvg = {}; dzAvg = {};
+        Object.keys(d.teamOzDetail || {}).forEach(z => ozAvg[z] = zoneMetric(d.teamOzDetail, z, metric));
+        Object.keys(d.teamDzDetail || {}).forEach(z => dzAvg[z] = zoneMetric(d.teamDzDetail, z, metric));
+        avgToi = d.teamToi || 0;
+      } else if(compare === 'league'){
+        ozAvg = {}; dzAvg = {};
+        Object.keys(d.leagueZoneDetail || {}).forEach(z => {
+          const v = zoneMetric(d.leagueZoneDetail, z, metric);
+          ozAvg[z] = v;
+          dzAvg['D' + z.slice(1)] = v;
+        });
+        avgToi = d.leagueToi || 0;
+      }
+
+      const ozFeat = (geoJson.features || []).filter(f => (f.id || '').startsWith('O'));
+      const dzFeat = (geoJson.features || []).filter(f => (f.id || '').startsWith('D'));
+      renderZoneSvg(ltOzSvg, ozFeat, ozVals, { metric, compare, playerToi: d.toi, avgVals: ozAvg, avgToi, isDz: false });
+      renderZoneSvg(ltDzSvg, dzFeat, dzVals, { metric, compare, playerToi: d.toi, avgVals: dzAvg, avgToi, isDz: true });
+      renderHeatKpis();
+      updateVideoBtn();
+    }
+
+    // ── YouTube Clip Player (IFrame API: -7s to +3s + Auto-next) ───
+    let videoClips = [];
+    let videoIdx = 0;
+    let ytPlayer = null;
+    let ytReady = false;
+    let ytApiPromise = null;
+    let clipEndTimer = null;
+    let currentClipEndSec = 0;
+    let clipAdvancing = false;
+    let clipLoadSeq = 0;
+    let clipLoadedAt = 0;
+    let clipHasPlayed = false;
+    const vOverlay = document.getElementById('ltVideoOverlay');
+    const vFrameWrap = document.getElementById('ltVideoFrameWrap');
+    const vCounter = document.getElementById('ltVideoCounter');
+    const vDesc = document.getElementById('ltVideoDesc');
+    const vPrev = document.getElementById('ltVideoPrev');
+    const vReplay = document.getElementById('ltVideoReplay');
+    const vNext = document.getElementById('ltVideoNext');
+    const vAutoNext = document.getElementById('ltVideoAutoNext');
+
+    function ensureYouTubeApi(){
+      if(window.YT && window.YT.Player) return Promise.resolve(true);
+      if(ytApiPromise) return ytApiPromise;
+      ytApiPromise = new Promise(resolve => {
+        let settled = false;
+        const done = ok => { if(!settled){ settled = true; resolve(ok); } };
+        const prevReady = window.onYouTubeIframeAPIReady;
+        window.onYouTubeIframeAPIReady = () => {
+          try { if(typeof prevReady === 'function') prevReady(); } catch(_){}
+          done(true);
+        };
+        const tag = document.createElement('script');
+        tag.src = 'https://www.youtube.com/iframe_api';
+        tag.async = true;
+        tag.onerror = () => done(false);
+        document.head.appendChild(tag);
+        setTimeout(() => done(!!(window.YT && window.YT.Player)), 4500);
+      });
+      return ytApiPromise;
+    }
+
+    function clearClipWatchdog(){
+      if(clipEndTimer){ clearInterval(clipEndTimer); clipEndTimer = null; }
+    }
+
+    function advanceOrPauseClip(seq){
+      if(clipAdvancing || seq !== clipLoadSeq) return;
+      if(!clipHasPlayed && (Date.now() - clipLoadedAt) < 1800) return;
+      clipAdvancing = true;
+      clearClipWatchdog();
+      if(vAutoNext?.checked && videoIdx < videoClips.length - 1){
+        videoIdx++;
+        renderVideoClip();
+      } else {
+        try { ytPlayer?.pauseVideo?.(); } catch(_){}
+      }
+    }
+
+    function startClipWatchdog(endSec, seq){
+      clearClipWatchdog();
+      currentClipEndSec = endSec;
+      clipEndTimer = setInterval(() => {
+        if(!vOverlay.classList.contains('open') || !ytPlayer || !ytReady || seq !== clipLoadSeq || clipAdvancing) return;
+        try {
+          const st = ytPlayer.getPlayerState?.();
+          const cur = ytPlayer.getCurrentTime?.();
+          if(st === window.YT?.PlayerState?.PLAYING && typeof cur === 'number'){
+            if(cur < currentClipEndSec - 0.75) clipHasPlayed = true;
+            if(clipHasPlayed && cur >= currentClipEndSec){
+              advanceOrPauseClip(seq);
+            }
+          }
+        } catch(_){}
+      }, 250);
+    }
+
+    function getFilteredClips(){
+      const all = heatData?.videoClips || [];
+      const mode = ltVideoFilter.value;
+      return all.filter(c => {
+        if(mode === 'goals' && c.event !== 'Goal') return false;
+        if(mode === 'shots' && c.event !== 'Goal' && c.event !== 'Shot') return false;
+        if(selectedZones.size && (!c.boxId || !selectedZones.has(c.boxId))) return false;
+        return !!c.videoId;
+      });
+    }
+
+    function updateVideoBtn(){
+      const clips = getFilteredClips();
+      const btn = document.getElementById('ltVideoBtn');
+      const lbl = document.getElementById('ltVideoBtnLabel');
+      btn.disabled = clips.length === 0;
+      lbl.textContent = clips.length ? `Video (${clips.length})` : 'Video';
+    }
+
+    function showVideoModal(){
+      videoClips = getFilteredClips();
+      if(!videoClips.length) return;
+      videoIdx = 0;
+      vOverlay.classList.add('open');
+      renderVideoClip();
+    }
+
+    function hideVideoModal(){
+      clearClipWatchdog();
+      vOverlay.classList.remove('open');
+      if(ytPlayer && ytReady){
+        try { ytPlayer.stopVideo(); } catch(_){}
+      } else {
+        const fb = vFrameWrap?.querySelector('iframe.lt-yt-fallback');
+        if(fb) fb.src = '';
+      }
+    }
+
+    async function renderVideoClip(){
+      const c = videoClips[videoIdx];
+      if(!c){ hideVideoModal(); return; }
+      clearClipWatchdog();
+      const mySeq = ++clipLoadSeq;
+      clipLoadedAt = Date.now();
+      clipHasPlayed = false;
+      clipAdvancing = false;
+      const startSec = Math.max(0, Math.floor((c.videoTime || 0) - 7));
+      const endSec = Math.max(startSec + 1, Math.ceil((c.videoTime || 0) + 3));
+
+      vCounter.textContent = `Clip ${videoIdx + 1} / ${videoClips.length}`;
+      const tag = c.direction === 'for' ? 'FOR' : 'AGAINST';
+      vDesc.textContent = `${c.gameDate} · P${c.period} ${c.timestamp} · ${c.event} (${tag}) — ${c.shooter || c.team} · xG ${Number(c.xG || 0).toFixed(2)}`;
+      vPrev.disabled = videoIdx <= 0;
+      vNext.disabled = videoIdx >= videoClips.length - 1;
+
+      const apiOk = await ensureYouTubeApi();
+      if(!vOverlay.classList.contains('open') || mySeq !== clipLoadSeq) return;
+
+      if(apiOk && window.YT && window.YT.Player){
+        if(!ytPlayer){
+          vFrameWrap.innerHTML = '<div id="ltVideoPlayerHost"></div>';
+          ytReady = false;
+          ytPlayer = new window.YT.Player('ltVideoPlayerHost', {
+            videoId: c.videoId,
+            playerVars: {
+              autoplay: 1,
+              start: startSec,
+              end: endSec,
+              rel: 0,
+              modestbranding: 1,
+              playsinline: 1,
+            },
+            events: {
+              onReady: (ev) => {
+                ytReady = true;
+                try { ev.target.playVideo(); } catch(_){}
+                startClipWatchdog(endSec, clipLoadSeq);
+              },
+              onStateChange: (ev) => {
+                if(ev.data === window.YT.PlayerState.ENDED){
+                  advanceOrPauseClip(clipLoadSeq);
+                } else if(ev.data === window.YT.PlayerState.PLAYING){
+                  try {
+                    const cur = ev.target.getCurrentTime?.();
+                    if(typeof cur === 'number' && cur < currentClipEndSec - 0.75){
+                      clipHasPlayed = true;
+                    }
+                  } catch(_){}
+                }
+              },
+            },
+          });
+        } else if(ytReady){
+          try {
+            ytPlayer.loadVideoById({ videoId: c.videoId, startSeconds: startSec, endSeconds: endSec });
+            startClipWatchdog(endSec, mySeq);
+          } catch(_){}
+        }
+      } else {
+        // Fallback plain iframe if YouTube IFrame API is blocked
+        vFrameWrap.innerHTML = `<iframe class="lt-yt-fallback" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen src="https://www.youtube.com/embed/${encodeURIComponent(c.videoId)}?start=${startSec}&end=${endSec}&autoplay=1&rel=0"></iframe>`;
+      }
+    }
+
+    document.getElementById('ltVideoBtn').addEventListener('click', showVideoModal);
+    document.getElementById('ltVideoClose').addEventListener('click', hideVideoModal);
+    vOverlay.addEventListener('click', e => { if(e.target === vOverlay) hideVideoModal(); });
+    vPrev.addEventListener('click', () => { if(videoIdx > 0){ videoIdx--; renderVideoClip(); } });
+    vReplay.addEventListener('click', () => { renderVideoClip(); });
+    vNext.addEventListener('click', () => { if(videoIdx < videoClips.length - 1){ videoIdx++; renderVideoClip(); } });
+    document.addEventListener('keydown', e => {
+      if(!vOverlay.classList.contains('open')) return;
+      if(e.key === 'Escape') hideVideoModal();
+      if(e.key === 'ArrowLeft' && videoIdx > 0){ videoIdx--; renderVideoClip(); }
+      if(e.key === 'ArrowRight' && videoIdx < videoClips.length - 1){ videoIdx++; renderVideoClip(); }
+    });
+
+    // ── WOWY ───────────────────────────────────────────────────────
+    async function fetchWowy(){
+      const wrap = document.getElementById('ltWowyTableWrap');
+      const empty = document.getElementById('ltWowyEmpty');
+      if(!selectedPids().length){
+        wowyData = null; wrap.innerHTML = ''; empty.style.display = '';
+        empty.textContent = 'Select at least one player to view WOWY combinations.';
+        return;
+      }
+      wrap.innerHTML = ''; empty.style.display = ''; empty.textContent = 'Loading WOWY combinations…';
+      const r = await fetch(`/api/line-tool/wowy?${buildCommonQuery()}`, { cache: 'no-store' });
+      wowyData = await r.json();
+      renderWowy();
+    }
+
+    function renderWowy(){
+      const wrap = document.getElementById('ltWowyTableWrap');
+      const empty = document.getElementById('ltWowyEmpty');
+      if(!wowyData?.combos?.length){
+        wrap.innerHTML = ''; empty.style.display = '';
+        empty.textContent = 'Select at least one player to view WOWY combinations.';
+        return;
+      }
+      const players = wowyData.players || [];
+      const perspSel = document.getElementById('ltWowyPersp');
+      let pIdx = players.findIndex(p => p.id === perspSel.value);
+      if(pIdx < 0){ pIdx = 0; perspSel.value = players[0].id; }
+      const persp = players[pIdx];
+      const others = players.filter((_, i) => i !== pIdx);
+      const filtered = wowyData.combos.filter(c => c.mask[pIdx] === wowyModeWith);
+      if(!filtered.length){
+        wrap.innerHTML = ''; empty.style.display = ''; empty.textContent = 'No matching combinations for this filter.';
+        return;
+      }
+      empty.style.display = 'none';
+      const isGoalie = persp.position === 'G';
+      const statHeaders = wowyModeOnIce
+        ? ['TOI','CF','CA','CF%','FF','FA','FF%','SF','SA','SF%','GF','GA','GF%','xGF','xGA','xGF%','Sh%','Sv%','PDO']
+        : isGoalie
+          ? ['TOI','FA','SA','GA','xGA','GSAx','Sv%','xSv%','dSv%']
+          : ['TOI','G','A1','A2','P','Shots','ixG','GAx','Sh%'];
+      const headers = [...others.map(p => p.name.split(' ').pop()), 'GP', ...statHeaders];
+      const pCls = (v, th) => v > th ? 'lt-good' : v < th ? 'lt-bad' : '';
+
+      const rows = filtered.map(c => {
+        const pCells = [];
+        players.forEach((pl, i) => {
+          if(i === pIdx) return;
+          const on = !!c.mask[i];
+          const ln = pl.name.split(' ').pop();
+          pCells.push({ text: on ? ln : `w/o ${ln}`, cls: `player-col ${on ? 'lt-good' : 'lt-bad'}`, sv: on ? 1 : 0 });
+        });
+        let sCells;
+        if(wowyModeOnIce){
+          sCells = [
+            { text: fmtToi(c.toi), sv: c.toi },
+            { text: rateVal(c.cf, c.toi, c.gp, false), sv: c.cf },
+            { text: rateVal(c.ca, c.toi, c.gp, false), sv: c.ca },
+            { text: c.cfPct.toFixed(1), sv: c.cfPct, cls: pCls(c.cfPct, 50) },
+            { text: rateVal(c.ff, c.toi, c.gp, false), sv: c.ff },
+            { text: rateVal(c.fa, c.toi, c.gp, false), sv: c.fa },
+            { text: c.ffPct.toFixed(1), sv: c.ffPct, cls: pCls(c.ffPct, 50) },
+            { text: rateVal(c.sf, c.toi, c.gp, false), sv: c.sf },
+            { text: rateVal(c.sa, c.toi, c.gp, false), sv: c.sa },
+            { text: c.sfPct.toFixed(1), sv: c.sfPct, cls: pCls(c.sfPct, 50) },
+            { text: rateVal(c.gf, c.toi, c.gp, false), sv: c.gf },
+            { text: rateVal(c.ga, c.toi, c.gp, false), sv: c.ga },
+            { text: c.gfPct.toFixed(1), sv: c.gfPct, cls: pCls(c.gfPct, 50) },
+            { text: rateVal(c.xgf, c.toi, c.gp, true), sv: c.xgf },
+            { text: rateVal(c.xga, c.toi, c.gp, true), sv: c.xga },
+            { text: c.xgfPct.toFixed(1), sv: c.xgfPct, cls: pCls(c.xgfPct, 50) },
+            { text: c.shPct.toFixed(1), sv: c.shPct },
+            { text: c.svPct.toFixed(1), sv: c.svPct },
+            { text: c.pdo.toFixed(1), sv: c.pdo, cls: pCls(c.pdo, 100) },
+          ];
+        } else {
+          const iv = c.individual?.[persp.id] || {};
+          sCells = isGoalie ? [
+            { text: fmtToi(c.toi), sv: c.toi },
+            { text: rateVal(iv.fa||0, c.toi, c.gp, false), sv: iv.fa||0 },
+            { text: rateVal(iv.sa||0, c.toi, c.gp, false), sv: iv.sa||0 },
+            { text: rateVal(iv.ga||0, c.toi, c.gp, false), sv: iv.ga||0 },
+            { text: rateVal(iv.xga||0, c.toi, c.gp, true), sv: iv.xga||0 },
+            { text: rateVal(iv.gsax||0, c.toi, c.gp, true), sv: iv.gsax||0, cls: pCls(iv.gsax||0, 0) },
+            { text: Number(iv.svPct||0).toFixed(1), sv: iv.svPct||0 },
+            { text: Number(iv.xsvPct||0).toFixed(1), sv: iv.xsvPct||0 },
+            { text: Number(iv.dsvPct||0).toFixed(1), sv: iv.dsvPct||0, cls: pCls(iv.dsvPct||0, 0) },
+          ] : [
+            { text: fmtToi(c.toi), sv: c.toi },
+            { text: rateVal(iv.goals||0, c.toi, c.gp, false), sv: iv.goals||0 },
+            { text: rateVal(iv.a1||0, c.toi, c.gp, false), sv: iv.a1||0 },
+            { text: rateVal(iv.a2||0, c.toi, c.gp, false), sv: iv.a2||0 },
+            { text: rateVal(iv.points||0, c.toi, c.gp, false), sv: iv.points||0 },
+            { text: rateVal(iv.shots||0, c.toi, c.gp, false), sv: iv.shots||0 },
+            { text: rateVal(iv.ixg||0, c.toi, c.gp, true), sv: iv.ixg||0 },
+            { text: rateVal(iv.gax||0, c.toi, c.gp, true), sv: iv.gax||0, cls: pCls(iv.gax||0, 0) },
+            { text: Number(iv.shPct||0).toFixed(1), sv: iv.shPct||0 },
+          ];
+        }
+        return [...pCells, { text: c.gp, sv: c.gp }, ...sCells];
+      });
+
+      renderSortableTable(wrap, headers, rows, 'wowy', others.length, renderWowy);
+    }
+
+    // ── Versus ─────────────────────────────────────────────────────
+    async function fetchVersus(){
+      const wrap = document.getElementById('ltVersusTableWrap');
+      const empty = document.getElementById('ltVersusEmpty');
+      if(!vsOpen || !ltVsTeam.value){
+        versusData = null; wrap.innerHTML = ''; empty.style.display = '';
+        empty.textContent = 'Click "Show Versus" and choose an opponent team to compare splits.';
+        return;
+      }
+      wrap.innerHTML = ''; empty.style.display = ''; empty.textContent = 'Loading matchup splits…';
+      const r = await fetch(`/api/line-tool/versus?${buildCommonQuery()}`, { cache: 'no-store' });
+      versusData = await r.json();
+      renderVersus();
+    }
+
+    function renderVersus(){
+      const wrap = document.getElementById('ltVersusTableWrap');
+      const empty = document.getElementById('ltVersusEmpty');
+      const rowsSrc = versusData?.rows || [];
+      if(!vsOpen || !ltVsTeam.value || !rowsSrc.length){
+        wrap.innerHTML = ''; empty.style.display = '';
+        empty.textContent = (!vsOpen || !ltVsTeam.value) ? 'Click "Show Versus" and choose an opponent team to compare splits.' : 'No matchup data found for this filter.';
+        return;
+      }
+      empty.style.display = 'none';
+      const vt = versusData.vsTeam || ltVsTeam.value;
+      const vp = versusData.vsPlayers || [];
+      const headers = [vt, ...vp.map(p => p.name.split(' ').pop()), 'GP','TOI','CF','CA','CF%','GF','GA','GF%','xGF','xGA','xGF%','PDO'];
+      const pCls = (v, th) => v > th ? 'lt-good' : v < th ? 'lt-bad' : '';
+      const rows = rowsSrc.map(r => {
+        const isVs = r.context === 'vs';
+        const lead = [{ text: isVs ? `vs ${vt}` : `w/o ${vt}`, cls: `player-col ${isVs ? 'lt-good' : 'lt-bad'}`, sv: isVs ? 1 : 0 }];
+        vp.forEach((pl, i) => {
+          const on = !!(r.mask && r.mask[i]);
+          const ln = pl.name.split(' ').pop();
+          lead.push({ text: isVs ? (on ? `vs ${ln}` : `w/o ${ln}`) : '—', cls: `player-col ${isVs ? (on ? 'lt-good' : 'lt-bad') : ''}`, sv: on ? 1 : 0 });
+        });
+        return [
+          ...lead,
+          { text: r.gp, sv: r.gp },
+          { text: fmtToi(r.toi), sv: r.toi },
+          { text: rateVal(r.cf, r.toi, r.gp, false), sv: r.cf },
+          { text: rateVal(r.ca, r.toi, r.gp, false), sv: r.ca },
+          { text: Number(r.cfPct).toFixed(1), sv: r.cfPct, cls: pCls(r.cfPct, 50) },
+          { text: rateVal(r.gf, r.toi, r.gp, false), sv: r.gf },
+          { text: rateVal(r.ga, r.toi, r.gp, false), sv: r.ga },
+          { text: Number(r.gfPct).toFixed(1), sv: r.gfPct, cls: pCls(r.gfPct, 50) },
+          { text: rateVal(r.xgf, r.toi, r.gp, true), sv: r.xgf },
+          { text: rateVal(r.xga, r.toi, r.gp, true), sv: r.xga },
+          { text: Number(r.xgfPct).toFixed(1), sv: r.xgfPct, cls: pCls(r.xgfPct, 50) },
+          { text: Number(r.pdo).toFixed(1), sv: r.pdo, cls: pCls(r.pdo, 100) },
+        ];
+      });
+      renderSortableTable(wrap, headers, rows, 'versus', 1 + vp.length, renderVersus);
+    }
+
+    // ── Forward Lines / Defense Pairs ──────────────────────────────
+    async function fetchLines(type){
+      const wrap = document.getElementById(type === 'fwd' ? 'ltFwdTableWrap' : 'ltDefTableWrap');
+      const empty = document.getElementById(type === 'fwd' ? 'ltFwdEmpty' : 'ltDefEmpty');
+      const scope = type === 'fwd' ? fwdScope : defScope;
+      wrap.innerHTML = ''; empty.style.display = '';
+      empty.textContent = `Loading ${type === 'fwd' ? 'forward lines' : 'defense pairs'}…`;
+      const q = new URLSearchParams({
+        team: ltTeam.value,
+        season: ltSeason.value,
+        seasonState: ltSeasonState.value,
+        strengthState: ltStrengthState.value,
+        type,
+        scope,
+      });
+      const r = await fetch(`/api/line-tool/lines?${q.toString()}`, { cache: 'no-store' });
+      const data = await r.json();
+      if(type === 'fwd') fwdData = data; else defData = data;
+      renderLines(type);
+    }
+
+    function renderLines(type){
+      const data = type === 'fwd' ? fwdData : defData;
+      const wrap = document.getElementById(type === 'fwd' ? 'ltFwdTableWrap' : 'ltDefTableWrap');
+      const empty = document.getElementById(type === 'fwd' ? 'ltFwdEmpty' : 'ltDefEmpty');
+      const minToi = parseFloat(document.getElementById(type === 'fwd' ? 'ltFwdMinToi' : 'ltDefMinToi').value || '0') || 0;
+      const scope = type === 'fwd' ? fwdScope : defScope;
+      const isLeague = scope === 'league';
+      const combos = (data?.combos || []).filter(c => c.toi >= minToi);
+      if(!combos.length){
+        wrap.innerHTML = ''; empty.style.display = '';
+        empty.textContent = 'No combinations meet the minimum TOI filter.';
+        return;
+      }
+      empty.style.display = 'none';
+      const pMap = data.players || {};
+      const pCols = type === 'fwd' ? ['Player 1','Player 2','Player 3'] : ['Defense 1','Defense 2'];
+      const headers = [...pCols, ...(isLeague ? ['Team'] : []), 'GP','TOI','CF','CA','CF%','FF','FA','FF%','SF','SA','SF%','GF','GA','GF%','xGF','xGA','xGF%','Sh%','Sv%','PDO'];
+      const pCls = (v, th) => v > th ? 'lt-good' : v < th ? 'lt-bad' : '';
+
+      const rows = combos.map(c => {
+        const pCells = c.players.map(pid => {
+          const nm = (pMap[pid]?.name || `#${pid}`).split(' ').pop();
+          return { text: nm, cls: 'player-col', sv: nm };
+        });
+        const tCell = isLeague ? [{
+          text: c.team,
+          html: `<span class="lt-team-badge"><img src="/api/pwhl/team-logo/${encodeURIComponent(c.team)}.png" alt="">${c.team}</span>`,
+          sv: c.team
+        }] : [];
+        const cells = [
+          ...pCells,
+          ...tCell,
+          { text: c.gp, sv: c.gp },
+          { text: fmtToi(c.toi), sv: c.toi },
+          { text: rateVal(c.cf, c.toi, c.gp, false), sv: c.cf },
+          { text: rateVal(c.ca, c.toi, c.gp, false), sv: c.ca },
+          { text: Number(c.cfPct).toFixed(1), sv: c.cfPct, cls: pCls(c.cfPct, 50) },
+          { text: rateVal(c.ff, c.toi, c.gp, false), sv: c.ff },
+          { text: rateVal(c.fa, c.toi, c.gp, false), sv: c.fa },
+          { text: Number(c.ffPct).toFixed(1), sv: c.ffPct, cls: pCls(c.ffPct, 50) },
+          { text: rateVal(c.sf, c.toi, c.gp, false), sv: c.sf },
+          { text: rateVal(c.sa, c.toi, c.gp, false), sv: c.sa },
+          { text: Number(c.sfPct).toFixed(1), sv: c.sfPct, cls: pCls(c.sfPct, 50) },
+          { text: rateVal(c.gf, c.toi, c.gp, false), sv: c.gf },
+          { text: rateVal(c.ga, c.toi, c.gp, false), sv: c.ga },
+          { text: Number(c.gfPct).toFixed(1), sv: c.gfPct, cls: pCls(c.gfPct, 50) },
+          { text: rateVal(c.xgf, c.toi, c.gp, true), sv: c.xgf },
+          { text: rateVal(c.xga, c.toi, c.gp, true), sv: c.xga },
+          { text: Number(c.xgfPct).toFixed(1), sv: c.xgfPct, cls: pCls(c.xgfPct, 50) },
+          { text: Number(c.shPct).toFixed(1), sv: c.shPct },
+          { text: Number(c.svPct).toFixed(1), sv: c.svPct },
+          { text: Number(c.pdo).toFixed(1), sv: c.pdo, cls: pCls(c.pdo, 100) },
+        ];
+        cells._combo = c;
+        return cells;
+      });
+
+      renderSortableTable(wrap, headers, rows, type, pCols.length, () => renderLines(type), async (combo) => {
+        if(combo.team && combo.team !== ltTeam.value){
+          ltTeam.value = combo.team;
+          localStorage.setItem('pwhl_lt_team', ltTeam.value);
+          applyTeamTheme();
+          await loadPlayers(false);
+        }
+        playerSelects.forEach(s => s.value = '');
+        const startSlot = type === 'def' ? 3 : 0;
+        combo.players.forEach((pid, idx) => {
+          if(playerSelects[startSlot + idx]) playerSelects[startSlot + idx].value = pid;
+        });
+        updateHeadshots();
+        populateWowyPersp();
+        switchTab('heat');
+        fetchMainData();
+      });
+    }
+
+    function renderSortableTable(wrap, headers, rows, key, playerCols, rerenderFn, onRowClick){
+      const st = sortState[key];
+      const sorted = rows.slice();
+      if(st.col >= 0 && st.col < headers.length){
+        sorted.sort((a, b) => {
+          const va = a[st.col]?.sv ?? 0, vb = b[st.col]?.sv ?? 0;
+          if(typeof va === 'string' || typeof vb === 'string'){
+            return st.asc ? String(va).localeCompare(String(vb)) : String(vb).localeCompare(String(va));
+          }
+          return st.asc ? (va - vb) : (vb - va);
+        });
+      }
+      let html = '<table class="lt-table"><thead><tr>';
+      headers.forEach((h, i) => {
+        const act = st.col === i;
+        const ind = act ? (st.asc ? '▲' : '▼') : '▲';
+        html += `<th class="${i < playerCols ? 'player-col ' : ''}sortable${act ? ' sort-active' : ''}" data-col="${i}">${h}<span class="sort-ind">${ind}</span></th>`;
+      });
+      html += '</tr></thead><tbody>';
+      sorted.forEach((r, rIdx) => {
+        html += `<tr class="${onRowClick ? 'lt-row-click' : ''}" data-ridx="${rIdx}">`;
+        r.forEach(c => { html += `<td class="${c.cls||''}">${c.html || c.text}</td>`; });
+        html += '</tr>';
+      });
+      html += '</tbody></table>';
+      wrap.innerHTML = html;
+      wrap._csvHeaders = headers;
+      wrap._csvRows = sorted.map(r => r.map(c => c.text));
+
+      wrap.querySelectorAll('th.sortable').forEach(th => {
+        th.addEventListener('click', () => {
+          const ci = parseInt(th.dataset.col, 10);
+          if(st.col === ci) st.asc = !st.asc;
+          else { st.col = ci; st.asc = false; }
+          rerenderFn();
+        });
+      });
+      if(onRowClick){
+        wrap.querySelectorAll('tbody tr').forEach(tr => {
+          tr.addEventListener('click', () => {
+            const c = sorted[parseInt(tr.dataset.ridx, 10)]?._combo;
+            if(c) onRowClick(c);
+          });
+        });
+      }
+    }
+
+    // ── CSV & PNG Export ───────────────────────────────────────────
+    function exportCsv(wrapId, filename){
+      const wrap = document.getElementById(wrapId);
+      if(!wrap?._csvHeaders || !wrap?._csvRows?.length) return;
+      const esc = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+      const lines = [wrap._csvHeaders.map(esc).join(','), ...wrap._csvRows.map(r => r.map(esc).join(','))];
+      const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = filename;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+    }
+
+    async function exportPng(kind){
+      if(typeof html2canvas !== 'function') return;
+      const t = TEAM_BY_CODE[ltTeam.value] || TEAMS[0];
+      const surface = document.createElement('div');
+      surface.className = 'lt-export-surface';
+      const card = document.createElement('div');
+      card.className = 'lt-export-card';
+      card.style.setProperty('--exp-glow', hexRgba(t?.color, 0.34));
+      const titles = { heat: 'Heat Map', wowy: 'WOWY Analysis', versus: 'Versus Splits', fwd: 'Forward Lines', def: 'Defense Pairs' };
+      card.innerHTML = `
+        <div class="lt-export-hd">
+          <div>
+            <div class="lt-export-title">PWHL Line Tool — ${titles[kind] || ''}</div>
+            <div class="lt-export-sub">${ltHeroSub.textContent}</div>
+          </div>
+          <img class="lt-export-logo" src="/api/pwhl/team-logo/${encodeURIComponent(t?.code || '')}.png" alt="">
+        </div>
+      `;
+      const pids = selectedPids();
+      if(pids.length && (kind === 'heat' || kind === 'wowy' || kind === 'versus')){
+        const pRow = document.createElement('div');
+        pRow.className = 'lt-export-players';
+        pids.forEach(pid => {
+          const info = playersList.find(p => p.id === pid) || { name: `#${pid}`, position: '' };
+          const d = document.createElement('div');
+          d.className = 'lt-export-player';
+          d.innerHTML = `<img src="/api/pwhl/headshot/${encodeURIComponent(pid)}.jpg" alt=""><div class="nm">${info.name}</div><div class="pos">${info.position}</div>`;
+          pRow.appendChild(d);
+        });
+        card.appendChild(pRow);
+      }
+      if(kind === 'heat'){
+        card.classList.add('lt-export-card--heat');
+        const kpiClone = ltKpis.cloneNode(true);
+        kpiClone.removeAttribute('id');
+        const heatClone = ltHeatContent.cloneNode(true);
+        heatClone.removeAttribute('id');
+        heatClone.querySelectorAll('[id]').forEach(el => el.removeAttribute('id'));
+        card.appendChild(kpiClone);
+        card.appendChild(heatClone);
+      } else {
+        const srcMap = { wowy: 'ltWowyTableWrap', versus: 'ltVersusTableWrap', fwd: 'ltFwdTableWrap', def: 'ltDefTableWrap' };
+        const tbl = document.getElementById(srcMap[kind])?.querySelector('table');
+        if(!tbl) return;
+        const clone = tbl.cloneNode(true);
+        Array.from(clone.querySelectorAll('tbody tr')).slice(20).forEach(tr => tr.remove());
+        const tw = document.createElement('div');
+        tw.className = 'lt-table-wrap';
+        tw.style.maxHeight = 'none';
+        tw.appendChild(clone);
+        card.appendChild(tw);
+      }
+      const foot = document.createElement('div');
+      foot.className = 'lt-export-foot';
+      foot.textContent = 'PWHL Analytics · hockey-statistics.com';
+      card.appendChild(foot);
+      surface.appendChild(card);
+      document.body.appendChild(surface);
+      try {
+        await Promise.all(Array.from(surface.querySelectorAll('img')).map(im => new Promise(res => {
+          if(im.complete && im.naturalWidth > 0) return res();
+          im.addEventListener('load', res, { once: true });
+          im.addEventListener('error', res, { once: true });
+        })));
+        const canvas = await html2canvas(card, { backgroundColor: '#0B0624', scale: 2, useCORS: true, logging: false });
+        canvas.toBlob(blob => {
+          if(!blob) return;
+          const a = document.createElement('a');
+          a.href = URL.createObjectURL(blob);
+          a.download = `pwhl-line-tool-${kind}-${(ltTeam.value || 'team').toLowerCase()}.png`;
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+        }, 'image/png');
+      } finally {
+        surface.remove();
+      }
+    }
+
+    // ── Tab switching & events ─────────────────────────────────────
+    function switchTab(tab){
+      activeTab = tab;
+      subtabBtns.forEach(b => {
+        const act = b.dataset.tab === tab;
+        b.classList.toggle('active', act);
+        b.setAttribute('aria-selected', act ? 'true' : 'false');
+      });
+      Object.entries(panels).forEach(([k, el]) => { el.style.display = k === tab ? '' : 'none'; });
+      if(tab === 'wowy' && !wowyData) fetchWowy();
+      if(tab === 'versus' && !versusData) fetchVersus();
+      if(tab === 'fwd' && !fwdData) fetchLines('fwd');
+      if(tab === 'def' && !defData) fetchLines('def');
+    }
+
+    subtabBtns.forEach(b => b.addEventListener('click', () => switchTab(b.dataset.tab)));
+
+    document.querySelectorAll('.lt-vs-toggle-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        vsOpen = !vsOpen;
+        ltVsPanel.classList.toggle('open', vsOpen);
+        document.querySelectorAll('.lt-vs-toggle-text').forEach(sp => sp.textContent = vsOpen ? 'Hide Versus' : 'Show Versus');
+        if(!vsOpen){
+          ltVsTeam.value = '';
+          vsPlayerSelects.forEach(s => s.value = '');
+          updateVsHeadshots();
+          versusData = null;
+          fetchMainData();
+        }
+      });
+    });
+
+    ltTeam.addEventListener('change', async () => {
+      localStorage.setItem('pwhl_lt_team', ltTeam.value);
+      applyTeamTheme();
+      wowyData = versusData = fwdData = defData = null;
+      await loadPlayers(false);
+      fetchMainData();
+      if(activeTab === 'fwd') fetchLines('fwd');
+      if(activeTab === 'def') fetchLines('def');
+    });
+
+    [ltSeason, ltSeasonState, ltStrengthState].forEach(el => el.addEventListener('change', () => {
+      wowyData = versusData = fwdData = defData = null;
+      fetchMainData();
+      if(activeTab === 'fwd') fetchLines('fwd');
+      if(activeTab === 'def') fetchLines('def');
+    }));
+
+    ltRates.addEventListener('change', () => {
+      updateSummaryText();
+      renderKpis();
+      renderHeatKpis();
+      if(wowyData) renderWowy();
+      if(versusData) renderVersus();
+      if(fwdData) renderLines('fwd');
+      if(defData) renderLines('def');
+    });
+
+    playerSelects.forEach(sel => sel.addEventListener('change', () => {
+      updateHeadshots();
+      populateWowyPersp();
+      wowyData = versusData = null;
+      fetchMainData();
+    }));
+
+    ltVsTeam.addEventListener('change', async () => {
+      await loadVsPlayers();
+      wowyData = versusData = null;
+      fetchMainData();
+    });
+    vsPlayerSelects.forEach(sel => sel.addEventListener('change', () => {
+      updateVsHeadshots();
+      wowyData = versusData = null;
+      fetchMainData();
+    }));
+
+    document.getElementById('btnClearPlayers').addEventListener('click', () => {
+      playerSelects.forEach(s => s.value = '');
+      updateHeadshots();
+      populateWowyPersp();
+      wowyData = versusData = null;
+      fetchMainData();
+    });
+
+    ltHmMetric.addEventListener('change', renderHeatMap);
+    ltHmCompare.addEventListener('change', renderHeatMap);
+    ltVideoFilter.addEventListener('change', updateVideoBtn);
+    ltZoneClear.addEventListener('click', () => {
+      selectedZones.clear();
+      document.querySelectorAll('#ltOzSvg polygon, #ltDzSvg polygon').forEach(p => p.classList.remove('lt-zone-sel'));
+      updateZoneBar(); renderKpis(); renderHeatKpis(); updateVideoBtn();
+    });
+
+    // WOWY controls
+    document.getElementById('ltWowyPersp').addEventListener('change', renderWowy);
+    document.getElementById('ltWowyWith').addEventListener('click', () => {
+      wowyModeWith = true;
+      document.getElementById('ltWowyWith').classList.add('active');
+      document.getElementById('ltWowyWithout').classList.remove('active');
+      renderWowy();
+    });
+    document.getElementById('ltWowyWithout').addEventListener('click', () => {
+      wowyModeWith = false;
+      document.getElementById('ltWowyWithout').classList.add('active');
+      document.getElementById('ltWowyWith').classList.remove('active');
+      renderWowy();
+    });
+    document.getElementById('ltWowyOnIce').addEventListener('click', () => {
+      wowyModeOnIce = true;
+      document.getElementById('ltWowyOnIce').classList.add('active');
+      document.getElementById('ltWowyIndiv').classList.remove('active');
+      renderWowy();
+    });
+    document.getElementById('ltWowyIndiv').addEventListener('click', () => {
+      wowyModeOnIce = false;
+      document.getElementById('ltWowyIndiv').classList.add('active');
+      document.getElementById('ltWowyOnIce').classList.remove('active');
+      renderWowy();
+    });
+
+    // Lines controls
+    document.getElementById('ltFwdMinToi').addEventListener('input', () => renderLines('fwd'));
+    document.getElementById('ltDefMinToi').addEventListener('input', () => renderLines('def'));
+    document.getElementById('ltFwdScopeTeam').addEventListener('click', () => {
+      if(fwdScope === 'team') return;
+      fwdScope = 'team';
+      document.getElementById('ltFwdScopeTeam').classList.add('active');
+      document.getElementById('ltFwdScopeLeague').classList.remove('active');
+      fetchLines('fwd');
+    });
+    document.getElementById('ltFwdScopeLeague').addEventListener('click', () => {
+      if(fwdScope === 'league') return;
+      fwdScope = 'league';
+      document.getElementById('ltFwdScopeLeague').classList.add('active');
+      document.getElementById('ltFwdScopeTeam').classList.remove('active');
+      fetchLines('fwd');
+    });
+    document.getElementById('ltDefScopeTeam').addEventListener('click', () => {
+      if(defScope === 'team') return;
+      defScope = 'team';
+      document.getElementById('ltDefScopeTeam').classList.add('active');
+      document.getElementById('ltDefScopeLeague').classList.remove('active');
+      fetchLines('def');
+    });
+    document.getElementById('ltDefScopeLeague').addEventListener('click', () => {
+      if(defScope === 'league') return;
+      defScope = 'league';
+      document.getElementById('ltDefScopeLeague').classList.add('active');
+      document.getElementById('ltDefScopeTeam').classList.remove('active');
+      fetchLines('def');
+    });
+
+    // Export bindings
+    document.getElementById('btnExportHeatPng').addEventListener('click', () => exportPng('heat'));
+    document.getElementById('btnExportWowyPng').addEventListener('click', () => exportPng('wowy'));
+    document.getElementById('btnExportVersusPng').addEventListener('click', () => exportPng('versus'));
+    document.getElementById('btnExportFwdPng').addEventListener('click', () => exportPng('fwd'));
+    document.getElementById('btnExportDefPng').addEventListener('click', () => exportPng('def'));
+    document.getElementById('btnExportWowyCsv').addEventListener('click', () => exportCsv('ltWowyTableWrap', 'pwhl_wowy.csv'));
+    document.getElementById('btnExportVersusCsv').addEventListener('click', () => exportCsv('ltVersusTableWrap', 'pwhl_versus.csv'));
+    document.getElementById('btnExportFwdCsv').addEventListener('click', () => exportCsv('ltFwdTableWrap', 'pwhl_forward_lines.csv'));
+    document.getElementById('btnExportDefCsv').addEventListener('click', () => exportCsv('ltDefTableWrap', 'pwhl_defense_pairs.csv'));
+
+    // Boot
+    (async function boot(){
+      populateTeams();
+      const [zRes] = await Promise.all([
+        fetch('/static/zones.json').then(r => r.json()).catch(() => null),
+        loadPlayers(false),
+      ]);
+      geoJson = zRes;
+      fetchMainData();
+    })();
+  })();
+  </script>
+</body>
+</html>

@@ -7,133 +7,124 @@
   <link rel="icon" type="image/png" sizes="32x32" href="/favicon.png?v=2">
   <link rel="icon" href="/favicon.ico?v=2">
   <link rel="apple-touch-icon" sizes="180x180" href="{{ url_for('static', filename='PWHL_logo.png', v='2') }}">
-  <meta name="theme-color" content="#160A3A">
+  <meta name="theme-color" content="#0B0624">
+  <!-- Aurora design system -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/pwhl.css') }}?v=6">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/pwhl_card.css') }}?v=2">
   <style>
-    :root { --pwhl-bg-1:#160A3A; --pwhl-bg-2:#251055; --pwhl-bg-3:#3B1E7A; --pwhl-surface:rgba(19,13,46,.75); --pwhl-surface-strong:rgba(25,16,60,.85); --pwhl-border:rgba(142,124,214,.25); --pwhl-accent:#8E7CD6; --pwhl-accent-strong:#B9A7FF; }
-    body{margin:0;background:linear-gradient(135deg,var(--pwhl-bg-1),var(--pwhl-bg-2) 48%,var(--pwhl-bg-3));color:#fff;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;min-height:100vh;display:flex;flex-direction:column;}
-    header{display:flex;justify-content:space-between;align-items:center;padding:1rem 2rem;border-bottom:1px solid var(--pwhl-border);background:var(--pwhl-surface-strong);} .brand{display:flex;align-items:center;gap:.75rem;font-weight:700;font-size:1.5rem;}
-    .tabs{display:flex;background:var(--pwhl-surface-strong);border-bottom:1px solid var(--pwhl-border);} .tab{background:transparent;color:#d6d3e9;border:none;padding:1rem 2rem;cursor:pointer;border-bottom:3px solid transparent;transition:.2s;font-size:1.05rem;text-decoration:none;display:flex;align-items:center;gap:.4rem;font-weight:600;} .tab:hover{color:#fff;text-decoration:none;} .tab.active{color:var(--pwhl-accent-strong);border-bottom-color:var(--pwhl-accent-strong);}
-    .container{display:grid;grid-template-columns:280px 1fr;gap:1rem;padding:1rem 2rem;}
-    .panel{background:var(--pwhl-surface);border:1px solid var(--pwhl-border);border-radius:.75rem;padding:1rem;}
-    .filters .dropdown{position:relative;margin-bottom:.75rem;}
-    .filters .dropdown .dropdown-toggle{width:100%;padding:.5rem .6rem;border:1px solid #374151;background:#0f172a;color:#e5e7eb;border-radius:.4rem;text-align:left;}
-    .filters .dropdown.open .dropdown-menu{display:block;}
-    .filters .dropdown .dropdown-menu{position:absolute;top:110%;left:0;right:0;background:#0b1220;border:1px solid #374151;border-radius:.4rem;display:none;max-height:260px;overflow:auto;z-index:50;padding:.4rem;}
-    .filters .search-box{margin-bottom:.45rem;}
-    .filters .search-box input{width:100%;padding:.45rem .55rem;border:1px solid #374151;background:#0f172a;color:#e5e7eb;border-radius:.35rem;}
-    .filters .option-list label{display:flex;align-items:center;gap:.5rem;padding:.35rem .25rem;}
-    .hidden{display:none !important;}
-    .label{font-size:.8rem;color:#9ca3af;margin-bottom:.25rem;}
+    /* ===================== Teams page (Aurora) ===================== */
+    .container { display: grid; grid-template-columns: 260px 1fr; gap: 0; padding: 0; align-items: stretch; min-height: calc(100vh - 108px); }
+    main.panel { padding: 1.5rem 2.25rem 2.25rem; min-width: 0; }
 
-    .filters .logo-section{margin-top:1rem;padding-top:1rem;border-top:1px solid var(--pwhl-border);text-align:center;}
-    .filters .logo-link{display:inline-block;transition:opacity .2s;}
-    .filters .logo-link:hover{opacity:.85;}
-    .filters .logo-link img{width:120px;height:auto;border-radius:8px;}
-    .filters .logo-attribution{margin-top:.6rem;font-size:.9rem;font-style:italic;color:rgba(255,255,255,.7);letter-spacing:.05em;}
+    /* Sidebar filters */
+    .filters .dropdown { margin-bottom: 0.75rem; }
+    .filters .search-box { margin-bottom: 0.45rem; }
+    .filters .logo-section { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--pwhl-border); text-align: center; }
+    .filters .logo-link img { width: 120px; height: auto; }
 
-    .player-header{display:flex;align-items:center;gap:1rem;}
-    .avatar{width:120px;height:120px;border-radius:.65rem;background:#111827;border:1px solid #374151;object-fit:contain;padding:.35rem;}
-    .player-title{font-size:1.85rem;font-weight:700;}
-    .player-meta{color:#9ca3af;font-size:1rem;margin-top:.15rem;}
+    /* Player/team header */
+    .player-header { display: flex; align-items: center; gap: 1rem; }
+    .avatar {
+        width: 120px;
+        height: 120px;
+        border-radius: 0.8rem;
+        background: #140C38;
+        border: 1px solid rgba(167, 148, 255, 0.16);
+        object-fit: contain;
+        padding: 0.35rem;
+        box-shadow: var(--shadow-card);
+    }
+    .player-title { font-size: 1.85rem; font-weight: 800; color: #fff; }
+    .player-meta { color: var(--ink-muted); font-size: 1rem; margin-top: 0.15rem; }
+    .subtabs { margin-top: 0.9rem; }
 
-    .subtabs{display:flex;gap:.35rem;margin-top:.9rem;border-bottom:1px solid var(--pwhl-border);padding-bottom:.45rem;}
-    .subtab{background:transparent;border:1px solid transparent;color:#d6d3e9;padding:.5rem .75rem;border-radius:.5rem;cursor:pointer;font-weight:650;}
-    .subtab:hover{color:#fff;border-color:rgba(142,124,214,.25);}
-    .subtab.active{color:var(--pwhl-accent-strong);border-color:rgba(142,124,214,.45);background:rgba(142,124,214,.10);}
-    .subtab-panel{display:none;}
-    .subtab-panel.active{display:block;}
+    /* Compact stat cards */
+    .stats-grid { display: grid; grid-template-columns: repeat(9, minmax(88px, 1fr)); gap: 0.5rem; margin-top: 1rem; }
+    .stats-grid.teams-grid { grid-template-columns: repeat(7, minmax(88px, 1fr)); }
+    @media (max-width: 1100px) {
+        .stats-grid { grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); }
+    }
+    .stat-card { padding: 0.55rem 0.45rem; }
+    .stat-card .label { font-size: 0.64rem; margin-bottom: 0.15rem; letter-spacing: 0.05em; }
+    .stat-card .value { font-size: 1.15rem; }
 
-    .stats-grid{display:grid;grid-template-columns:repeat(9, minmax(88px, 1fr));gap:.5rem;margin-top:1rem;}
-    .stats-grid.teams-grid{grid-template-columns:repeat(7, minmax(88px, 1fr));}
-    .stat-card{background:#0f172a;border:1px solid #374151;border-radius:.5rem;padding:.5rem .45rem;text-align:center;}
-    .stat-card .label{color:#9ca3af;font-size:.8rem;margin-bottom:.25rem;}
-    .stat-card .value{font-size:1.2rem;font-weight:600;}
+    /* Standings table shell + team cells */
+    .goalie-table-wrap { overflow: hidden; }
+    table { table-layout: fixed; }
 
-    .goalie-table-wrap{background:#0f172a;border:1px solid #374151;border-radius:.5rem;overflow:hidden;}
-    table{width:100%;border-collapse:collapse;font-size:.85rem;table-layout:fixed;}
-    thead th{position:sticky;top:0;background:#0b1220;color:#cbd5e1;text-align:left;padding:.55rem .6rem;border-bottom:1px solid #374151;white-space:nowrap;}
-    thead th.sortable{cursor:pointer;user-select:none;}
-    thead th.sortable:hover{color:#ffffff;}
-    tbody td{padding:.45rem .6rem;border-bottom:1px solid rgba(55,65,81,.55);color:#e5e7eb;white-space:nowrap;}
-    tbody tr{cursor:pointer;}
-    tbody tr:hover{background:rgba(142,124,214,.12);}
-    tbody tr.active{background:rgba(142,124,214,.22);}
-
-    .team-cell{display:flex;align-items:center;gap:.6rem;min-width:0;justify-content:flex-start;}
-    .team-cell span{overflow:hidden;text-overflow:ellipsis;}
-    .team-cell img{width:26px;height:26px;border-radius:6px;object-fit:contain;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.10);padding:3px;}
+    .team-cell { display: flex; align-items: center; gap: 0.6rem; min-width: 0; justify-content: flex-start; }
+    .team-cell span { overflow: hidden; text-overflow: ellipsis; }
+    .team-cell img {
+        width: 26px;
+        height: 26px;
+        border-radius: 7px;
+        object-fit: contain;
+        background: rgba(185, 167, 255, 0.08);
+        border: 1px solid var(--pwhl-border);
+        padding: 3px;
+    }
 
     /* Standings table column sizing + alignment (desktop/tablet default) */
     #tab-standings thead th:first-child,
-    #tab-standings tbody td:first-child{width:26%;}
+    #tab-standings tbody td:first-child { width: 26%; }
     #tab-standings thead th:not(:first-child),
-    #tab-standings tbody td:not(:first-child){width:7.4%;text-align:center;}
+    #tab-standings tbody td:not(:first-child) { width: 7.4%; text-align: center; }
 
-    .perf-controls{display:flex;align-items:center;gap:.65rem;margin-top:1rem;}
-    .perf-controls .label{margin:0;}
-    .perf-controls select{padding:.45rem .55rem;border:1px solid #374151;background:#0f172a;color:#e5e7eb;border-radius:.4rem;}
-    .perf-chart-wrap{margin-top:.75rem;background:#0f172a;border:1px solid #374151;border-radius:.5rem;padding:1.05rem;}
-    .perf-chart{width:100%;height:360px;display:block;}
+    /* Performance chart */
+    .perf-controls { display: flex; align-items: center; gap: 0.65rem; margin-top: 1rem; }
+    .perf-controls .label { margin: 0; }
+    .perf-controls select { font-size: 0.78rem; }
+    .perf-chart-wrap {
+        margin-top: 0.75rem;
+        background: transparent; border: none; box-shadow: none;
+        padding: 1.05rem;
+    }
+    .perf-chart { width: 100%; height: 360px; display: block; }
 
     /* Charts tab: two square charts side-by-side (desktop/tablet default) */
-    .charts-row{display:flex;gap:1.35rem;flex-direction:row;}
-    .chart-col{flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;}
-    .chart-title{margin:.15rem 0 .45rem 0;font-size:1.05rem;font-weight:700;color:#e5e7eb;}
-    .chart-slicer{margin:0 0 .65rem 0;display:flex;align-items:center;gap:.5rem;}
-    .chart-slicer select{padding:.45rem .55rem;border:1px solid #374151;background:#0f172a;color:#e5e7eb;border-radius:.4rem;}
-    .square-chart{position:relative;width:min(100%, 420px);aspect-ratio:1 / 1;}
-    .square-chart canvas{position:absolute;inset:0;width:100%;height:100%;display:block;}
+    .charts-row { display: flex; gap: 1.35rem; flex-direction: row; }
+    .chart-col { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; }
+    .chart-title { margin: 0.15rem 0 0.45rem 0; font-size: 1.02rem; font-weight: 700; color: var(--pwhl-accent-bright); }
+    .chart-slicer { margin: 0 0 0.65rem 0; display: flex; align-items: center; gap: 0.5rem; }
+    .chart-slicer select { font-size: 0.78rem; }
+    .square-chart { position: relative; width: min(100%, 420px); aspect-ratio: 1 / 1; }
+    .square-chart canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 
-    @media (max-width: 1100px){
-      .stats-grid{grid-template-columns:repeat(auto-fit, minmax(120px, 1fr));}
-    }
-
-    /* Mobile top menu + slicers toggle (mobile-only) */
-    .mobile-actions{display:none;align-items:center;gap:.6rem;}
-    .mobile-icon-btn{width:44px;height:44px;border-radius:12px;background:rgba(142,124,214,.85);border:1px solid rgba(255,255,255,.18);color:#0b0b14;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;}
-    .mobile-icon-btn svg{width:22px;height:22px;stroke:#0b0b14;}
-    .mobile-icon-btn.active{outline:2px solid rgba(255,255,255,.95);outline-offset:2px;}
-    .mobile-menu-backdrop{display:none;position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:999;}
-    .mobile-menu-panel{display:none;position:fixed;top:76px;left:1rem;right:1rem;background:var(--pwhl-surface-strong);border:1px solid var(--pwhl-border);border-radius:1rem;overflow:hidden;z-index:1000;}
-    .mobile-menu-list{list-style:none;margin:0;padding:0;}
-    .mobile-menu-list a{display:block;padding:1rem 1rem;color:#fff;text-decoration:none;border-top:1px solid rgba(255,255,255,.08);font-weight:650;font-size:1.1rem;}
-    .mobile-menu-list a:first-child{border-top:none;}
-    .mobile-menu-list a.active{background:rgba(142,124,214,.18);}
-    body.mobile-menu-open .mobile-menu-backdrop{display:block;}
-    body.mobile-menu-open .mobile-menu-panel{display:block;}
-    /* Treat "mobile" as coarse-pointer devices (phones/tablets), regardless of rotation */
     /* Phone-only mobile behavior (exclude tablets): portrait width or landscape short height */
-    @media (hover: none) and (pointer: coarse) and (max-width: 600px), (hover: none) and (pointer: coarse) and (max-height: 520px){
-      .tabs{display:none !important;}
-      header{padding:.75rem 1rem;}
-      .mobile-actions{display:flex;}
-      /* Remove side padding on mobile to fit more content */
-      .container{display:flex;flex-direction:column;gap:.85rem;padding:.65rem 0;}
-      .panel{border-radius:0;border-left:none;border-right:none;}
-      aside.panel.filters{display:none;}
-      body.mobile-slicers-open aside.panel.filters{display:block;}
-      /* Ensure Team KPI cards never overflow on mobile */
-      .stats-grid.teams-grid{grid-template-columns:repeat(auto-fit, minmax(120px, 1fr));}
-      .stat-card{padding:.45rem .4rem;}
-      .stat-card .value{font-size:1.1rem;}
+    @media (hover: none) and (pointer: coarse) and (max-width: 600px), (hover: none) and (pointer: coarse) and (max-height: 520px) {
+        .tabs { display: none !important; }
+        header { padding: 0.75rem 1rem; }
+        .mobile-actions { display: flex; }
+        .container { display: flex; flex-direction: column; gap: 0.85rem; padding: 0.65rem 0; }
+        .panel { border-radius: 0; border-left: none; border-right: none; }
+        aside.panel.filters { display: none; }
+        body.mobile-slicers-open aside.panel.filters { display: block; }
 
-      /* Mobile standings: logo-only Team column + hide extra columns */
-      #tab-standings thead th:first-child,
-      #tab-standings tbody td:first-child{width:50px;padding:.45rem .35rem;}
-      .team-cell{justify-content:center;gap:.4rem;}
-      .team-cell img{width:22px;height:22px;padding:2px;}
-      .team-cell .team-name{display:none;}
-      #tab-standings th.col-w,
-      #tab-standings th.col-otw,
-      #tab-standings th.col-otl,
-      #tab-standings th.col-l,
-      #tab-standings td.col-w,
-      #tab-standings td.col-otw,
-      #tab-standings td.col-otl,
-      #tab-standings td.col-l{display:none;}
+        /* Team KPI cards never overflow on mobile */
+        .stats-grid.teams-grid { grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); }
+        .stat-card { padding: 0.45rem 0.4rem; }
+        .stat-card .value { font-size: 1.1rem; }
 
-      /* Mobile charts: stack */
-      .charts-row{flex-direction:column;}
+        /* Mobile standings: logo-only Team column + hide extra columns */
+        #tab-standings thead th:first-child,
+        #tab-standings tbody td:first-child { width: 50px; padding: 0.45rem 0.35rem; }
+        .team-cell { justify-content: center; gap: 0.4rem; }
+        .team-cell img { width: 22px; height: 22px; padding: 2px; }
+        .team-cell .team-name { display: none; }
+        #tab-standings th.col-w,
+        #tab-standings th.col-otw,
+        #tab-standings th.col-otl,
+        #tab-standings th.col-l,
+        #tab-standings td.col-w,
+        #tab-standings td.col-otw,
+        #tab-standings td.col-otl,
+        #tab-standings td.col-l { display: none; }
+
+        /* Mobile charts: stack */
+        .charts-row { flex-direction: column; }
     }
   </style>
 </head>
@@ -162,17 +153,18 @@
       <li><a href="/report">Report</a></li>
       <li><a href="/skaters">Skaters</a></li>
       <li><a href="/goalies">Goalies</a></li>
+      <li><a href="/line-tool">Line Tool</a></li>
       <li><a class="active" href="/teams">Teams</a></li>
       <li><a href="/data">Data</a></li>
       <li><a href="/coffee">Buy me a coffee</a></li>
     </ul>
   </nav>
   <div class="tabs">
-    <a class="tab" href="/">📅 Schedule</a>
-    <a class="tab" href="/report">📊 Report</a>
-    <a class="tab" href="/skaters">🏒 Skaters</a>
+    <a class="tab" href="/"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex:none"><rect x="3" y="4" width="18" height="17" rx="2"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="3" y1="9.5" x2="21" y2="9.5"/></svg> Schedule</a>
+    <a class="tab" href="/report"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex:none"><line x1="6" y1="20" x2="6" y2="14"/><line x1="12" y1="20" x2="12" y2="8"/><line x1="18" y1="20" x2="18" y2="4"/></svg> Report</a>
+    <a class="tab" href="/skaters"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex:none"><path d="M4 21h2.5C9 21 11 18 12 14l1.5-5"/><path d="M14.5 5.5 17 8"/><circle cx="18.5" cy="16.5" r="2.4"/></svg> Skaters</a>
     <a class="tab" href="/goalies" aria-label="Goalies">
-      <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" focusable="false" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
         <path d="M12 3c4.4 0 7.8 2.6 7.8 7.2 0 6-4.2 11-7.8 11.3C8.4 21.2 4.2 16.2 4.2 10.2 4.2 5.6 7.6 3 12 3z"/>
         <path d="M7.2 10.4c.1-3 2.1-5 4.8-5s4.7 2 4.8 5"/>
         <path d="M9 4.7h6"/>
@@ -186,24 +178,44 @@
       </svg>
       Goalies
     </a>
-    <a class="tab active" href="/teams">🏟️ Teams</a>
-    <a class="tab" href="/data">🗂️ Data</a>
-      <a class="tab" href="/coffee">☕ Buy me a coffee</a>
+    <a class="tab" href="/line-tool"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex:none"><circle cx="6" cy="7" r="2.2"/><circle cx="12" cy="5.5" r="2.2"/><circle cx="18" cy="7" r="2.2"/><circle cx="8.5" cy="17" r="2.2"/><circle cx="15.5" cy="17" r="2.2"/><path d="M7.8 8.6 10.5 15.2M16.2 8.6 13.5 15.2M8.2 7h1.6M14.2 7h1.6"/></svg> Line Tool</a>
+    <a class="tab active" href="/teams"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex:none"><path d="M8 4h8v5a4 4 0 0 1-8 0z"/><path d="M8 5H5a2.5 2.5 0 0 0 2.5 2.5H8"/><path d="M16 5h3a2.5 2.5 0 0 1-2.5 2.5H16"/><line x1="12" y1="13" x2="12" y2="17"/><line x1="9" y1="20" x2="15" y2="20"/></svg> Teams</a>
+    <a class="tab" href="/data"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex:none"><ellipse cx="12" cy="5.5" rx="7.5" ry="2.5"/><path d="M4.5 5.5V18.5c0 1.4 3.4 2.5 7.5 2.5s7.5-1.1 7.5-2.5V5.5"/><path d="M4.5 12c0 1.4 3.4 2.5 7.5 2.5s7.5-1.1 7.5-2.5"/></svg> Data</a>
+      <a class="tab" href="/coffee"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex:none"><path d="M17 9h1.5a2.5 2.5 0 0 1 0 5H17"/><path d="M3 9h14v5a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5z"/><line x1="6.5" y1="3.5" x2="6.5" y2="6"/><line x1="10" y1="3.5" x2="10" y2="6"/><line x1="13.5" y1="3.5" x2="13.5" y2="6"/></svg> Buy me a coffee</a>
   </div>
   <div class="container">
     <aside class="panel filters">
-      <div class="label">Team</div>
-      <div class="dropdown" id="teamDropdown">
-        <button class="dropdown-toggle" id="teamToggle" type="button">Select Team</button>
-        <div class="dropdown-menu" id="teamMenu"></div>
+      <div class="filter-group">
+        <label class="filter-label" for="teamSelect">Team</label>
+        <select id="teamSelect"></select>
       </div>
 
-      <div class="label">Season</div>
-      <div class="dropdown" id="seasonsDropdown"><button class="dropdown-toggle" type="button">Select Seasons</button><div class="dropdown-menu" id="seasonsMenu"></div></div>
-      <div class="label">Season State</div>
-      <div class="dropdown" id="season_statesDropdown"><button class="dropdown-toggle" type="button">Select Season State</button><div class="dropdown-menu" id="season_statesMenu"></div></div>
-      <div class="label">Strength State</div>
-      <div class="dropdown" id="strengthsDropdown"><button class="dropdown-toggle" type="button">Select Strength</button><div class="dropdown-menu" id="strengthsMenu"></div></div>
+      <div class="filter-group">
+        <label class="filter-label" for="seasonSelect">Season</label>
+        <select id="seasonSelect">
+          <option value="2025/2026" selected>2025/2026</option>
+        </select>
+      </div>
+
+      <div class="filter-group">
+        <label class="filter-label" for="seasonStateSelect">Season State</label>
+        <select id="seasonStateSelect">
+          <option value="Regular Season" selected>Regular Season</option>
+          <option value="Playoffs">Playoffs</option>
+          <option value="all">All Games</option>
+        </select>
+      </div>
+
+      <div class="filter-group">
+        <label class="filter-label" for="strengthStateSelect">Strength State</label>
+        <select id="strengthStateSelect">
+          <option value="all" selected>All Strengths</option>
+          <option value="5v5">5v5</option>
+          <option value="PP">PP (5v4 / 5v3 / 4v3)</option>
+          <option value="SH">SH (4v5 / 3v5 / 3v4)</option>
+          <option value="Other">Other (4v4 / 3v3 / EN)</option>
+        </select>
+      </div>
 
       <div class="logo-section">
         <a href="https://hockey-statistics.com/" target="_blank" rel="noopener noreferrer" class="logo-link">
@@ -215,30 +227,25 @@
 
     <main class="panel">
       <div class="player-header">
-        <img id="teamAvatar" class="avatar" src="/static/PWHL_logo.png" alt="Team">
+        <img id="teamAvatar" class="avatar" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="Team">
         <div>
           <div id="teamName" class="player-title">—</div>
           <div id="teamMeta" class="player-meta">&nbsp;</div>
         </div>
       </div>
 
-      <div class="stats-grid teams-grid" id="teamKpiCards">
-        <div class="stat-card"><div class="label">GP</div><div class="value" id="stat-gp">—</div></div>
-        <div class="stat-card"><div class="label">SF%</div><div class="value" id="stat-sf">—</div></div>
-        <div class="stat-card"><div class="label">GF%</div><div class="value" id="stat-gf">—</div></div>
-        <div class="stat-card"><div class="label">xGF%</div><div class="value" id="stat-xgf">—</div></div>
-        <div class="stat-card"><div class="label">Sh%</div><div class="value" id="stat-sh">—</div></div>
-        <div class="stat-card"><div class="label">Sv%</div><div class="value" id="stat-sv">—</div></div>
-        <div class="stat-card"><div class="label">PDO</div><div class="value" id="stat-pdo">—</div></div>
-      </div>
-
       <div class="subtabs" id="teamTabs" role="tablist" aria-label="Teams tabs">
-        <button class="subtab active" type="button" data-tab="standings" role="tab" aria-selected="true">Standings</button>
+        <button class="subtab active" type="button" data-tab="card" role="tab" aria-selected="true">Card</button>
+        <button class="subtab" type="button" data-tab="standings" role="tab" aria-selected="false">Standings</button>
         <button class="subtab" type="button" data-tab="charts" role="tab" aria-selected="false">Charts</button>
         <button class="subtab" type="button" data-tab="performance" role="tab" aria-selected="false">Performance</button>
       </div>
 
-      <div id="tab-standings" class="subtab-panel active">
+      <div id="tab-card" class="subtab-panel active">
+        <div id="teamCardMount"></div>
+      </div>
+
+      <div id="tab-standings" class="subtab-panel">
         <div class="goalie-table-wrap">
           <table>
             <thead>
@@ -291,6 +298,15 @@
       </div>
 
       <div id="tab-performance" class="subtab-panel">
+        <div class="kpi-strip kpi-strip-7" id="teamKpiCards">
+          <div class="kpi-tile"><div class="kpi-label">GP</div><div class="kpi-value" id="stat-gp">—</div></div>
+          <div class="kpi-tile"><div class="kpi-label">SF%</div><div class="kpi-value" id="stat-sf">—</div></div>
+          <div class="kpi-tile"><div class="kpi-label">GF%</div><div class="kpi-value" id="stat-gf">—</div></div>
+          <div class="kpi-tile"><div class="kpi-label">xGF%</div><div class="kpi-value" id="stat-xgf">—</div></div>
+          <div class="kpi-tile"><div class="kpi-label">Sh%</div><div class="kpi-value" id="stat-sh">—</div></div>
+          <div class="kpi-tile"><div class="kpi-label">Sv%</div><div class="kpi-value" id="stat-sv">—</div></div>
+          <div class="kpi-tile"><div class="kpi-label">PDO</div><div class="kpi-value" id="stat-pdo">—</div></div>
+        </div>
         <div class="perf-controls">
           <div class="label">Metric</div>
           <select id="perfMetric">
@@ -308,25 +324,22 @@
     </main>
   </div>
 
+  <script src="{{ url_for('static', filename='js/pwhl_card.js') }}?v=2"></script>
   <script>
-    // Dropdown helpers (match Skaters/Goalies)
-    const multiIds=['seasons','season_states','strengths'];
-    function getMultiValues(id){ return Array.from(document.querySelectorAll(`#${id}Menu input:checked`)).map(i=>i.value); }
-    function buildMenu(id, items){ const menu=document.getElementById(id+'Menu'); if(!menu) return; menu.innerHTML='';
-      const listWrap=document.createElement('div'); listWrap.className='option-list'; menu.appendChild(listWrap);
-      listWrap.innerHTML=''; (items||[]).forEach(v=>{ const label=document.createElement('label'); const cb=document.createElement('input'); cb.type='checkbox'; cb.value=v.value||v; label.appendChild(cb); const span=document.createElement('span'); span.textContent=v.label||v; label.appendChild(span); listWrap.appendChild(label); });
-    }
-    function updateButtonLabel(id){ const selected=getMultiValues(id); const btn=document.querySelector(`#${id}Dropdown .dropdown-toggle`); if(!btn) return; if(selected.length===0){ btn.textContent=`Select ${id.replace(/_/g,' ')}`; } else if(selected.length===1){ btn.textContent=selected[0]; } else { btn.textContent=`${selected.length} selected`; } }
-    function toggleDropdown(drop){ document.querySelectorAll('.dropdown').forEach(d=>{ if(d!==drop) d.classList.remove('open');}); drop.classList.toggle('open'); }
-    document.addEventListener('click',e=>{ const dd=e.target.closest('.dropdown'); if(!dd) document.querySelectorAll('.dropdown').forEach(d=>d.classList.remove('open')); const tog=e.target.closest('.dropdown-toggle'); if(tog){ toggleDropdown(tog.parentElement); }});
-
-    // Team dropdown (single select + search inside menu)
+    // Sidebar <select> helpers (Line-Tool parity)
+    const TRANSPARENT_PIXEL = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
     let allTeams=[];
     let selectedTeam='';
-    function setSelectedTeam(name){ selectedTeam = name || ''; document.getElementById('teamToggle').textContent = selectedTeam || 'Select Team'; }
+    function setSelectedTeam(name){
+      selectedTeam = name || '';
+      const sel = document.getElementById('teamSelect');
+      if(sel && Array.from(sel.options).some(o=>o.value===selectedTeam)){
+        sel.value = selectedTeam;
+      }
+    }
 
     // Persistence (Teams page)
-    const TEAMS_STATE_KEY = 'pwhl_teams_state_v2';
+    const TEAMS_STATE_KEY = 'pwhl_teams_state_v4';
     function safeJsonParse(s){ try{ return JSON.parse(s); }catch(e){ return null; } }
     function loadTeamsState(){
       try{ return safeJsonParse(localStorage.getItem(TEAMS_STATE_KEY) || ''); }catch(e){ return null; }
@@ -339,10 +352,10 @@
         const state = {
           activeTab,
           selectedTeam,
-          multi: {
-            seasons: getMultiValues('seasons'),
-            season_states: getMultiValues('season_states'),
-            strengths: getMultiValues('strengths')
+          slicers: {
+            season: document.getElementById('seasonSelect')?.value || '2025/2026',
+            season_state: document.getElementById('seasonStateSelect')?.value || 'Regular Season',
+            strength: document.getElementById('strengthStateSelect')?.value || 'all'
           },
           charts: {
             playDriving: playSel ? playSel.value : 'xg_per_game',
@@ -355,51 +368,60 @@
         localStorage.setItem(TEAMS_STATE_KEY, JSON.stringify(state));
       }catch(e){}
     }
-    function applyMultiSelections(id, values){
-      const set = new Set((values||[]).map(String));
-      document.querySelectorAll(`#${id}Menu input[type=checkbox]`).forEach(cb=>{ cb.checked = set.has(String(cb.value)); });
-      updateButtonLabel(id);
-    }
     function buildTeamMenu(teams){
-      const menu=document.getElementById('teamMenu');
-      menu.innerHTML='';
-      const searchWrap=document.createElement('div'); searchWrap.className='search-box';
-      const search=document.createElement('input'); search.type='text'; search.placeholder='Search team...';
-      searchWrap.appendChild(search); menu.appendChild(searchWrap);
-      const listWrap=document.createElement('div'); listWrap.className='option-list'; menu.appendChild(listWrap);
-      function render(q=''){
-        listWrap.innerHTML='';
-        const term=(q||'').trim().toLowerCase();
-        const items = term ? (teams||[]).filter(t=>String(t).toLowerCase().includes(term)) : (teams||[]);
-        items.forEach(n=>{
-          const label=document.createElement('label');
-          const rb=document.createElement('input'); rb.type='radio'; rb.name='teamRadio'; rb.value=n;
-          rb.checked = (n===selectedTeam);
-          rb.addEventListener('change',()=>{
-            setSelectedTeam(n);
-            document.getElementById('teamDropdown').classList.remove('open');
-            saveTeamsState();
-            refreshActiveTab();
-          });
-          label.appendChild(rb);
-          const span=document.createElement('span'); span.textContent=n; label.appendChild(span);
-          listWrap.appendChild(label);
-        });
+      const sel = document.getElementById('teamSelect');
+      if(!sel) return;
+      sel.innerHTML = '';
+      (teams||[]).forEach(n=>{
+        const o = document.createElement('option');
+        o.value = n; o.textContent = n;
+        if(n === selectedTeam) o.selected = true;
+        sel.appendChild(o);
+      });
+      if(selectedTeam && (teams||[]).includes(selectedTeam)){
+        sel.value = selectedTeam;
       }
-      search.addEventListener('input',()=>render(search.value));
-      render('');
     }
 
     // Page state
     let teamLogos = {};
-    let activeTab = 'standings';
+    let activeTab = 'card';
+
+    function buildTeamSlicerSummary(){
+      const sEl = document.getElementById('seasonSelect');
+      const stEl = document.getElementById('seasonStateSelect');
+      const srEl = document.getElementById('strengthStateSelect');
+      const sLbl = sEl?.selectedOptions?.[0]?.textContent || 'All Seasons';
+      const stLbl = stEl?.selectedOptions?.[0]?.textContent || 'All Games';
+      const srLbl = srEl?.selectedOptions?.[0]?.textContent || 'All Strengths';
+      return [sLbl, stLbl, srLbl].join(' – ');
+    }
+
+    const teamCardCtrl = window.PwhlCard.mount({
+      containerId: 'teamCardMount',
+      mode: 'team',
+      getParams: () => ({
+        team: selectedTeam,
+        season: document.getElementById('seasonSelect')?.value || '2025/2026',
+        season_state: document.getElementById('seasonStateSelect')?.value || 'Regular Season',
+        strength: document.getElementById('strengthStateSelect')?.value || 'all',
+      }),
+      getSummary: () => buildTeamSlicerSummary(),
+      getHeaderInfo: (data) => ({
+        title: selectedTeam || data?.team || 'Team',
+        imageUrl: (selectedTeam ? teamLogos[selectedTeam] : '') || data?.profile?.logoUrl || '',
+      }),
+    });
 
     function currentQuery(){
       const p = new URLSearchParams();
       p.set('team', selectedTeam || '');
-      multiIds.forEach(id=>{
-        getMultiValues(id).forEach(v=>p.append(id, v));
-      });
+      const sVal = document.getElementById('seasonSelect')?.value || '2025/2026';
+      const stVal = document.getElementById('seasonStateSelect')?.value || 'Regular Season';
+      const srVal = document.getElementById('strengthStateSelect')?.value || 'all';
+      if(sVal && sVal !== 'all') p.append('seasons', sVal);
+      if(stVal && stVal !== 'all') p.append('season_states', stVal);
+      if(srVal && srVal !== 'all') p.append('strengths', srVal);
       return p;
     }
 
@@ -434,7 +456,7 @@
       setText('teamMeta', '\u00A0');
       const img=document.getElementById('teamAvatar');
       const url = selectedTeam ? (teamLogos[selectedTeam] || '') : '';
-      img.src = url || '/static/PWHL_logo.png';
+      if(img) img.src = url || TRANSPARENT_PIXEL;
     }
 
     // Standings sorting
@@ -504,12 +526,19 @@
         if(img) img.src = data.logo;
       }
       setText('stat-gp', fmtInt(data.GP));
-      setText('stat-sf', fmtPct1(data['SF%']));
-      setText('stat-gf', fmtPct1(data['GF%']));
-      setText('stat-xgf', fmtPct1(data['xGF%']));
+      const setColored = (id, txt, val, mid) => {
+        const el = document.getElementById(id);
+        if(!el) return;
+        el.textContent = txt;
+        const n = Number(val);
+        el.className = 'kpi-value' + ((val!=null && val!=='' && Number.isFinite(n)) ? (n>=mid ? ' good' : ' bad') : '');
+      };
+      setColored('stat-sf', fmtPct1(data['SF%']), data['SF%'], 50);
+      setColored('stat-gf', fmtPct1(data['GF%']), data['GF%'], 50);
+      setColored('stat-xgf', fmtPct1(data['xGF%']), data['xGF%'], 50);
       setText('stat-sh', fmtPct1(data['Sh%']));
       setText('stat-sv', fmtPct1(data['Sv%']));
-      setText('stat-pdo', fmtDec1(data.PDO));
+      setColored('stat-pdo', fmtDec1(data.PDO), data.PDO, 100);
     }
 
     async function fetchStandings(){
@@ -557,9 +586,15 @@
     function setupCanvasToCss(canvas){
       if(!canvas) return null;
       const rect = canvas.getBoundingClientRect();
-      canvas.width = Math.max(2, Math.floor(rect.width));
-      canvas.height = Math.max(2, Math.floor(rect.height));
-      return canvas.getContext('2d');
+      // Render at device resolution for crisp text, keeping coords in CSS px.
+      const dpr = Math.max(1, Math.min(2, Math.round(window.devicePixelRatio || 1)));
+      canvas.width = Math.max(2, Math.floor(rect.width * dpr));
+      canvas.height = Math.max(2, Math.floor(rect.height * dpr));
+      const ctx = canvas.getContext('2d');
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      canvas._cssW = Math.floor(rect.width);
+      canvas._cssH = Math.floor(rect.height);
+      return ctx;
     }
 
     // Scatter charts (Charts tab)
@@ -622,9 +657,9 @@
     function drawScatter(canvas, points, opts){
       const ctx = setupCanvasToCss(canvas);
       if(!ctx) return;
-      const w=canvas.width,h=canvas.height;
+      const w=canvas._cssW||canvas.width,h=canvas._cssH||canvas.height;
       ctx.clearRect(0,0,w,h);
-      ctx.fillStyle='#0b1220';
+      ctx.fillStyle='#120B38';
       ctx.fillRect(0,0,w,h);
 
       const pad={l:52,r:18,t:18,b:44};
@@ -990,10 +1025,10 @@
       const canvas=document.getElementById('teamPerf');
       const ctx=setupCanvasToCss(canvas);
       if(!ctx) return;
-      const w=canvas.width,h=canvas.height;
+      const w=canvas._cssW||canvas.width,h=canvas._cssH||canvas.height;
       ctx.clearRect(0,0,w,h);
 
-      ctx.fillStyle='#0b1220';
+      ctx.fillStyle='#120B38';
       ctx.fillRect(0,0,w,h);
 
 
@@ -1279,14 +1314,14 @@
     }
 
     function setTab(tab){
-      activeTab = tab || 'standings';
+      activeTab = tab || 'card';
       document.querySelectorAll('#teamTabs .subtab').forEach(btn=>{
         const t=btn.getAttribute('data-tab');
         const isActive = (t===activeTab);
         btn.classList.toggle('active', isActive);
         btn.setAttribute('aria-selected', isActive ? 'true' : 'false');
       });
-      ['standings','charts','performance'].forEach(t=>{
+      ['card','standings','charts','performance'].forEach(t=>{
         const el=document.getElementById('tab-'+t);
         if(el) el.classList.toggle('active', t===activeTab);
       });
@@ -1296,6 +1331,9 @@
 
     async function refreshActiveTab(){
       updateHeader();
+      if(activeTab==='card'){
+        teamCardCtrl?.reload();
+      }
       await fetchStandings();
       await fetchKPIs();
       if(activeTab==='charts'){
@@ -1324,31 +1362,52 @@
       allTeams = data.teams || [];
       teamLogos = data.team_logos || {};
 
-      // Build menus
-      buildMenu('seasons', data.seasons || []);
-      buildMenu('season_states', data.season_states || []);
-      buildMenu('strengths', data.strengths || []);
-      ['seasons','season_states','strengths'].forEach(id=>{
-        document.querySelectorAll(`#${id}Menu input[type=checkbox]`).forEach(cb=>{
-          cb.addEventListener('change', ()=>{ updateButtonLabel(id); saveTeamsState(); refreshActiveTab(); });
+      // Populate Season <select> with newest first + All Seasons
+      const restored = loadTeamsState();
+      const sSel = document.getElementById('seasonSelect');
+      if(sSel){
+        const seasons = (data.seasons || []).slice().sort().reverse();
+        sSel.innerHTML = '';
+        seasons.forEach(s=>{
+          const o = document.createElement('option');
+          o.value = s; o.textContent = s;
+          sSel.appendChild(o);
+        });
+        const oAll = document.createElement('option');
+        oAll.value = 'all'; oAll.textContent = 'All Seasons';
+        sSel.appendChild(oAll);
+        const rSeason = restored?.slicers?.season;
+        if(rSeason && Array.from(sSel.options).some(o=>o.value===rSeason)) sSel.value = rSeason;
+        else if(seasons.includes('2025/2026')) sSel.value = '2025/2026';
+        else if(seasons.length) sSel.value = seasons[0];
+      }
+
+      const stSel = document.getElementById('seasonStateSelect');
+      if(stSel && restored?.slicers?.season_state){
+        if(Array.from(stSel.options).some(o=>o.value===restored.slicers.season_state)) stSel.value = restored.slicers.season_state;
+      }
+
+      const srSel = document.getElementById('strengthStateSelect');
+      if(srSel && restored?.slicers?.strength){
+        if(Array.from(srSel.options).some(o=>o.value===restored.slicers.strength)) srSel.value = restored.slicers.strength;
+      }
+
+      // Wire sidebar <select> listeners
+      const teamSel = document.getElementById('teamSelect');
+      teamSel?.addEventListener('change', ()=>{
+        setSelectedTeam(teamSel.value);
+        saveTeamsState();
+        refreshActiveTab();
+      });
+      ['seasonSelect','seasonStateSelect','strengthStateSelect'].forEach(id=>{
+        document.getElementById(id)?.addEventListener('change', ()=>{
+          saveTeamsState();
+          refreshActiveTab();
         });
       });
 
-      // Defaults: select all for multi filters
-      applyMultiSelections('seasons', (data.seasons || []).map(String));
-      applyMultiSelections('season_states', (data.season_states || []).map(String));
-      applyMultiSelections('strengths', (data.strengths || []).map(String));
-      ['seasons','season_states','strengths'].forEach(id=>updateButtonLabel(id));
-
-      // Team
-      const restored = loadTeamsState();
       if(restored && typeof restored==='object'){
         if(restored.selectedTeam) selectedTeam = restored.selectedTeam;
-        if(restored.multi){
-          if(Array.isArray(restored.multi.seasons)) applyMultiSelections('seasons', restored.multi.seasons);
-          if(Array.isArray(restored.multi.season_states)) applyMultiSelections('season_states', restored.multi.season_states);
-          if(Array.isArray(restored.multi.strengths)) applyMultiSelections('strengths', restored.multi.strengths);
-        }
         if(restored.activeTab) activeTab = restored.activeTab;
         if(restored.performance && restored.performance.metric){
           const perfSel=document.getElementById('perfMetric');
@@ -1380,8 +1439,8 @@
       }
 
       if(!selectedTeam && allTeams.length) selectedTeam = allTeams[0];
-      setSelectedTeam(selectedTeam);
       buildTeamMenu(allTeams);
+      setSelectedTeam(selectedTeam);
 
       // Activate correct tab
       initStandingsTableSorting();
