@@ -7,7 +7,6 @@ import gzip
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-import pandas as pd
 from datetime import datetime
 import csv
 import os
@@ -27,6 +26,35 @@ except Exception:
 
 app = Flask(__name__)
 CORS(app)
+
+_MONTH_NAMES = ["", "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+_MONTH_NUM = {name: i for i, name in enumerate(_MONTH_NAMES) if name}
+_DAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+
+
+def _parse_schedule_date(date_str: str, year: int) -> datetime | None:
+    """Parse HockeyTech's 'Mon, Jan 01' (no year) into a datetime.
+
+    Deliberately locale-independent: strptime('%a %b') depends on the process
+    locale, which is not guaranteed to be English on Windows hosts. Replacing
+    it also let us drop the pandas import (~50 MB RSS).
+    """
+    try:
+        parts = str(date_str).replace(",", " ").split()
+        if len(parts) < 3:
+            return None
+        month = _MONTH_NUM.get(parts[1].strip()[:3].title())
+        day = int(parts[2])
+        if not month:
+            return None
+        return datetime(year, month, day)
+    except (ValueError, TypeError, IndexError):
+        return None
+
+
+def _format_schedule_date(value: datetime) -> str:
+    return f"{_DAY_NAMES[value.weekday()]}, {_MONTH_NAMES[value.month]} {value.day:02d}"
 
 
 def _abs_asset_url(url: str) -> str:
@@ -504,17 +532,21 @@ class PWHLDataAPI:
                     else:
                         year = datetime.now().year
                     
-                    date_parsed = pd.to_datetime(f"{date_str}, {year}", format='%a, %b %d, %Y', errors='coerce')
-                    formatted_date = date_parsed.strftime('%a, %b %d') if pd.notna(date_parsed) else 'TBD'
-                    full_date = date_parsed.strftime('%Y-%m-%d') if pd.notna(date_parsed) else ''
+                    date_parsed = _parse_schedule_date(date_str, year)
+                    if date_parsed is not None:
+                        formatted_date = _format_schedule_date(date_parsed)
+                        full_date = date_parsed.strftime('%Y-%m-%d')
+                    else:
+                        formatted_date = 'TBD'
+                        full_date = ''
                 else:
                     formatted_date = 'TBD'
                     full_date = ''
-                    date_parsed = pd.NaT
-            except:
+                    date_parsed = None
+            except Exception:
                 formatted_date = 'TBD'
                 full_date = ''
-                date_parsed = pd.NaT
+                date_parsed = None
             
             # Get team names from API (these are city names)
             away_team_city = row.get('visiting_team_city', '')
@@ -2630,7 +2662,7 @@ def get_schedule():
         filtered_games.append(game)
     
     # Sort games by date
-    filtered_games.sort(key=lambda x: x['date_obj'] if pd.notna(x['date_obj']) else pd.Timestamp.min)
+    filtered_games.sort(key=lambda x: x['date_obj'] or datetime.min)
     
     # Get unique values for filters
     all_teams = set()

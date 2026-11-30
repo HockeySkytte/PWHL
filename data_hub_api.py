@@ -988,6 +988,9 @@ def _query_dataset(args: dict[str, Any]) -> tuple[str, list[Any], list[dict[str,
 
 
 def _public_row(row: dict[str, Any]) -> dict[str, Any]:
+    """Strip private ``_``-prefixed keys, without copying when there are none."""
+    if not any(k.startswith("_") for k in row):
+        return row
     return {k: v for k, v in row.items() if not k.startswith("_")}
 
 
