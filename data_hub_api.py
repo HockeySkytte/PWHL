@@ -20,6 +20,7 @@ from typing import Any, Callable
 from flask import Blueprint, Response, jsonify, request
 
 from line_tool_api import _load_supabase_creds, _load_teams, _norm_name
+from cache_gate import COLD_LOAD
 from player_pages_api import (
     _safe_float,
     _sb_fetch_all,
@@ -195,7 +196,7 @@ def _load_tracked_games_cache(force: bool = False) -> tuple[list[dict[str, Any]]
 def _load_full_pbp_cache(force: bool = False) -> list[dict[str, Any]]:
     global _PBP_CACHE, _PBP_TS
     now = time.time()
-    with _PBP_LOCK:
+    with _PBP_LOCK, COLD_LOAD:
         if not force and _PBP_CACHE is not None and (now - _PBP_TS) < _HUB_TTL:
             return _PBP_CACHE
         url, key = _load_supabase_creds()
@@ -280,7 +281,7 @@ def _load_shifts_rows_cache(force: bool = False) -> list[tuple]:
     """
     global _SHIFTS_CACHE, _SHIFTS_TS
     now = time.time()
-    with _SHIFTS_LOCK:
+    with _SHIFTS_LOCK, COLD_LOAD:
         if not force and _SHIFTS_CACHE is not None and (now - _SHIFTS_TS) < _HUB_TTL:
             return _SHIFTS_CACHE
         url, key = _load_supabase_creds()

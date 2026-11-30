@@ -8,6 +8,8 @@ from datetime import datetime
 import requests
 from requests.adapters import HTTPAdapter
 
+from cache_gate import COLD_LOAD
+
 # Supabase client singleton
 _supabase_client = None
 
@@ -164,7 +166,10 @@ class ReportDataStore:
         with self._load_lock:
             if self.loaded and not force:
                 return
-            self._load_unlocked(force=force)
+            # Serialise with the other large caches so two cold builds can't
+            # double the transient allocation on the 512 MB instance.
+            with COLD_LOAD:
+                self._load_unlocked(force=force)
 
     def _load_unlocked(self, force: bool = False):
         self.rows.clear()

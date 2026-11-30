@@ -20,6 +20,8 @@ import requests
 from requests.adapters import HTTPAdapter
 from flask import Blueprint, jsonify, request
 
+from cache_gate import COLD_LOAD
+
 from line_tool_api import (
     _extract_yt_id,
     _load_supabase_creds,
@@ -200,6 +202,14 @@ def _load_player_pages_cache(force: bool = False) -> dict[str, Any]:
             "profiles": {},
         }
 
+    # Serialise with the other large caches so two cold builds can't double the
+    # transient allocation on the 512 MB instance.
+    with COLD_LOAD:
+        return _build_player_pages_cache(url, key)
+
+
+def _build_player_pages_cache(url: str, key: str) -> dict[str, Any]:
+    global _CACHE_DATA, _CACHE_TS
     teams_raw = _load_teams()
     teams_by_name: dict[str, dict[str, Any]] = {}
     teams_by_id: dict[int, dict[str, Any]] = {}

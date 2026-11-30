@@ -25,6 +25,8 @@ import requests
 from requests.adapters import HTTPAdapter
 from flask import Blueprint, Response, jsonify, render_template, request
 
+from cache_gate import COLD_LOAD
+
 line_tool_bp = Blueprint("line_tool", __name__)
 
 _LT_SB_SESSION = requests.Session()
@@ -187,9 +189,9 @@ class PWHLLineToolStore:
         # Memory caps: a team-season of shifts is ~30 MB and a season of PBP
         # ~35 MB once parsed, so keep only a handful of entries alive.
         self._players_cache = _TTLCache(ttl_s=1800.0, max_entries=1)
-        self._shifts_cache = _TTLCache(ttl_s=900.0, max_entries=3)
-        self._pbp_cache = _TTLCache(ttl_s=900.0, max_entries=2)
-        self._league_cache = _TTLCache(ttl_s=900.0, max_entries=4)
+        self._shifts_cache = _TTLCache(ttl_s=900.0, max_entries=2)
+        self._pbp_cache = _TTLCache(ttl_s=900.0, max_entries=1)
+        self._league_cache = _TTLCache(ttl_s=900.0, max_entries=2)
         self._img_cache = _TTLCache(ttl_s=86400.0, max_entries=256)
         self._load_locks: dict[str, threading.Lock] = {}
         self._meta_lock = threading.Lock()
@@ -278,7 +280,7 @@ class PWHLLineToolStore:
         cached = self._players_cache.get("all")
         if cached is not None:
             return cached
-        with self._lock_for("players"):
+        with self._lock_for("players"), COLD_LOAD:
             cached = self._players_cache.get("all")
             if cached is not None:
                 return cached
@@ -312,7 +314,7 @@ class PWHLLineToolStore:
         cached = self._shifts_cache.get(ck)
         if cached is not None:
             return cached
-        with self._lock_for(f"sh:{tc}:{season}"):
+        with self._lock_for(f"sh:{tc}:{season}"), COLD_LOAD:
             cached = self._shifts_cache.get(ck)
             if cached is not None:
                 return cached
@@ -377,7 +379,7 @@ class PWHLLineToolStore:
         cached = self._league_cache.get(ck)
         if cached is not None:
             return cached
-        with self._lock_for(f"lg:{ck}"):
+        with self._lock_for(f"lg:{ck}"), COLD_LOAD:
             cached = self._league_cache.get(ck)
             if cached is not None:
                 return cached
@@ -405,7 +407,7 @@ class PWHLLineToolStore:
         cached = self._pbp_cache.get(season)
         if cached is not None:
             return cached
-        with self._lock_for(f"pbp:{season}"):
+        with self._lock_for(f"pbp:{season}"), COLD_LOAD:
             cached = self._pbp_cache.get(season)
             if cached is not None:
                 return cached
