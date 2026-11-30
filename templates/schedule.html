@@ -799,13 +799,36 @@
             const dateFromEl = document.getElementById('dateFromFilter');
             const dateToEl = document.getElementById('dateToFilter');
 
-            if (state.seasonYear) seasonEl.value = state.seasonYear;
+            // Only restore values that still exist in the freshly loaded lists.
+            if (state.seasonYear && Array.from(seasonEl.options).some(o => o.value === state.seasonYear)) {
+                seasonEl.value = state.seasonYear;
+            }
             if (state.seasonState) seasonStateEl.value = state.seasonState;
             if (state.dateFrom) dateFromEl.value = state.dateFrom;
             if (state.dateTo) dateToEl.value = state.dateTo;
             // Team and status options are populated after fetching; set now if "All" or leave for later
             if (state.team && state.team !== 'All') teamEl.value = state.team;
             if (state.status && state.status !== 'All') statusEl.value = state.status;
+        }
+
+        async function loadSeasonOptions() {
+            // The season list is served live by /api/seasons so new seasons
+            // (e.g. 2026/2027) show up without editing the template.
+            const sel = document.getElementById('seasonFilter');
+            if (!sel) return;
+            try {
+                const resp = await fetch('/api/seasons', { cache: 'no-store' });
+                if (!resp.ok) throw new Error('HTTP ' + resp.status);
+                const data = await resp.json();
+                const years = Object.keys(data.season_mapping || {}).sort().reverse();
+                if (!years.length) throw new Error('empty season list');
+                sel.innerHTML = '<option value="All">All Seasons</option>' +
+                    years.map(y => `<option value="${y}">${y}</option>`).join('');
+                // Default to the newest season; saved filters override this later.
+                sel.value = years[0];
+            } catch (e) {
+                console.warn('Could not load the season list; keeping the built-in options', e);
+            }
         }
 
         // Mobile: menu + slicers toggles (mobile-only via CSS)
@@ -854,8 +877,9 @@
         })();
 
         // Initialize the app
-        document.addEventListener('DOMContentLoaded', function() {
-            // Restore any saved filters, then apply
+        document.addEventListener('DOMContentLoaded', async function() {
+            // Load the live season list first, then restore saved filters
+            await loadSeasonOptions();
             const saved = loadFilterState();
             if (saved) {
                 restoreFiltersToUI(saved);
