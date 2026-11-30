@@ -82,6 +82,9 @@ _TRACKED_CACHE: tuple[list[dict[str, Any]], dict[str, dict[str, Any]]] | None = 
 _TRACKED_TS = 0.0
 
 _PBP_LOCK = threading.Lock()
+# The full-PBP JSON (~15 MB) and CSV export (~6 MB) build large transient
+# strings; serialising them keeps peak memory bounded on the 512 MB instance.
+_HEAVY_SEM = threading.Semaphore(1)
 _PBP_CACHE: list[dict[str, Any]] | None = None
 _PBP_TS = 0.0
 
@@ -1145,21 +1148,24 @@ def data_query():
 @data_hub_bp.route("/api/data/export")
 def data_export():
     args = _parse_query_args()
-    ds, rows, columns = _query_dataset(args)
+    with _HEAVY_SEM:
+        ds, rows, columns = _query_dataset(args)
 
-    buf = io.StringIO()
-    writer = csv.writer(buf)
-    writer.writerow([c["label"] for c in columns])
-    keys = [c["key"] for c in columns]
-    for r in rows:
-        if ds == "shifts":
-            r = dict(zip(SHIFT_KEYS, r))
-        writer.writerow(["" if r.get(k) is None else r.get(k) for k in keys])
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow([c["label"] for c in columns])
+        keys = [c["key"] for c in columns]
+        for r in rows:
+            if ds == "shifts":
+                r = dict(zip(SHIFT_KEYS, r))
+            writer.writerow(["" if r.get(k) is None else r.get(k) for k in keys])
+
+        payload = buf.getvalue().encode("utf-8-sig")
 
     team_slug = args["team"].lower().replace(" ", "_") if args["team"] != "All" else "all"
     filename = f"pwhl_{ds}_{team_slug}.csv"
     return Response(
-        buf.getvalue().encode("utf-8-sig"),
+        payload,
         mimetype="text/csv; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
@@ -1170,6 +1176,7 @@ def data_pbp():
     """Backwards-compatible Play-by-Play endpoint powered by full Supabase `pwhl_pbp`."""
     args = _parse_query_args()
     args["dataset"] = "pbp"
-    rows = _filter_pbp_rows(args)
-    clean_rows = [_public_row(r) for r in rows]
+    with _HEAVY_SEM:
+        rows = _filter_pbp_rows(args)
+        clean_rows = [_public_row(r) for r in rows]
     return jsonify({"rows": clean_rows, "count": len(clean_rows)})

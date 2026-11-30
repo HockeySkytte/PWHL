@@ -27,6 +27,10 @@ except Exception:
 app = Flask(__name__)
 CORS(app)
 
+# Small per-player cache for profile fields that require a HockeyTech summary call.
+_SKATER_PROFILE_CACHE: Dict[str, Any] = {}
+_PROFILE_TTL_S = 6 * 3600
+
 _MONTH_NAMES = ["", "Jan", "Feb", "Mar", "Apr", "May", "Jun",
                 "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 _MONTH_NUM = {name: i for i, name in enumerate(_MONTH_NAMES) if name}
@@ -252,6 +256,16 @@ def _allow_wp_embed(resp: Response):
         # Cache static assets in production (skipped when dev sets SEND_FILE_MAX_AGE_DEFAULT=0)
         if request.path.startswith('/static/') and app.config.get('SEND_FILE_MAX_AGE_DEFAULT') != 0:
             resp.headers.setdefault('Cache-Control', 'public, max-age=604800')
+
+        # Report/skater/goalie/team aggregates only change when new games are
+        # exported (daily), so let browsers reuse them for a couple of minutes.
+        # Query params are part of the cache key, so filters stay correct.
+        if (
+            request.method == 'GET'
+            and resp.status_code == 200
+            and request.path.startswith(('/api/report/', '/api/skaters/', '/api/goalies/', '/api/teams/'))
+        ):
+            resp.headers.setdefault('Cache-Control', 'private, max-age=120')
 
         # Lightweight gzip compression for JSON/HTML/CSS/JS/CSV >= 1 KB
         if (
@@ -2014,20 +2028,14 @@ def skaters_stats():
     report_store.load()
     rows = report_store.pbp_rows(**params)
 
-    # Load lineup TOI for relevant games so GP/TOI are correct even if player has no shots.
+    # Lineups are fetched in one bulk request; the old code issued a Supabase
+    # query per game, which made this endpoint take ~1 minute on a cold cache.
     game_ids = sorted({str(r.get('game_id')) for r in rows if r.get('game_id')}, key=str)
-    for gid in game_ids:
-        try:
-            report_store._load_lineups_for_game(gid)
-        except Exception:
-            pass
+    report_store.load_all_lineups()
 
     games_played = {gid for gid in game_ids if report_store.toi_lookup.get((gid, player), 0) > 0}
     gp = len(games_played)
-    total_toi_secs = sum(
-        secs for (gid, name), secs in report_store.toi_lookup.items()
-        if name == player and gid in games_played
-    )
+    total_toi_secs = sum(report_store.toi_lookup.get((gid, player), 0) for gid in games_played)
     toi = round(total_toi_secs / 60, 1) if total_toi_secs else 0.0
 
     # Shots + xG for player's own shot attempts
@@ -2078,12 +2086,9 @@ def skaters_stats():
             key=lambda g: (report_store.game_meta.get(str(g), {}).get('date', '') or '')
         )
     if latest_gid:
-        # Prefer lineup-derived team for that game
-        try:
-            from supabase_utils import fetch_player_team
-            team = fetch_player_team(player, int(latest_gid))
-        except Exception:
-            pass
+        # Lineup data (already loaded in bulk) knows the player's team for that game.
+        detail = report_store._lineup_detail.get((str(latest_gid), player)) or {}
+        team = (detail.get("team") or "").strip()
         # Fallback: infer from shot rows in that specific game
         if not team:
             for r in rows:
@@ -2111,9 +2116,13 @@ def skaters_stats():
             return None
 
     profile = {'team': team, 'jersey': '', 'position': '', 'birthDate': '', 'age': None}
-    if games_played:
+    cached_profile = _SKATER_PROFILE_CACHE.get(player)
+    if cached_profile and (time.time() - cached_profile[0]) < _PROFILE_TTL_S:
+        profile.update(cached_profile[1])
+    elif games_played:
         gids = sorted(games_played, key=lambda g: report_store.game_meta.get(str(g), {}).get('date', ''), reverse=True)
-        for gid in gids[:8]:
+        # Two calls max on a cold profile; the result is cached for hours.
+        for gid in gids[:2]:
             summary = data_api.fetch_game_summary(gid)
             if not summary:
                 continue
@@ -2137,6 +2146,10 @@ def skaters_stats():
                 break
             except Exception:
                 continue
+        _SKATER_PROFILE_CACHE[player] = (
+            time.time(),
+            {k: profile[k] for k in ('jersey', 'position', 'birthDate', 'age')},
+        )
 
     return jsonify({
         'player': player,

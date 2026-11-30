@@ -1,11 +1,81 @@
 import os
 import csv
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from typing import Dict, List, Any, Optional, Tuple
 from datetime import datetime
 
+import requests
+from requests.adapters import HTTPAdapter
+
 # Supabase client singleton
 _supabase_client = None
+
+# Keep-alive pool for the parallel REST fetches below.
+_HTTP = requests.Session()
+_HTTP.mount("https://", HTTPAdapter(pool_connections=16, pool_maxsize=16))
+_HTTP.mount("http://", HTTPAdapter(pool_connections=16, pool_maxsize=16))
+
+# Only the columns the report/skater endpoints actually use. `select=*` pulled
+# several unused columns and made the cold load slower for no benefit.
+_PBP_COLUMNS = (
+    "game_id,event_id,game_date,timestamp,event,team,venue,team_home,team_away,"
+    "period,perspective,strength,p1_no,p1_name,p2_no,p2_name,p3_no,p3_name,g_no,"
+    "goalie_name,home_players,home_players_names,away_players,away_players_names,"
+    "x,y,xg,score_state,box_id,competition,season,state"
+)
+_LINEUP_COLUMNS = "game_id,name,toi,team,venue,position"
+
+
+def _rest_fetch_all(table: str, columns: str, page_size: int = 1000) -> List[Dict[str, Any]]:
+    """Fetch every row of a Supabase table, pages in parallel over keep-alive TLS.
+
+    The old code walked 26 pages sequentially; that alone was ~14 s for
+    pwhl_pbp. Pages are still capped at 1000 rows (PostgREST limit) but are
+    fetched concurrently.
+    """
+    url = (os.environ.get("SUPABASE_URL") or "").strip().rstrip("/")
+    key = (os.environ.get("SUPABASE_KEY") or "").strip()
+    if not url or not key:
+        raise RuntimeError("SUPABASE_URL and SUPABASE_KEY must be set.")
+    base = f"{url}/rest/v1/{table}"
+    headers = {"apikey": key, "Authorization": f"Bearer {key}", "Range-Unit": "items"}
+
+    probe = _HTTP.get(
+        base,
+        params={"select": columns},
+        headers={**headers, "Prefer": "count=exact", "Range": "0-0"},
+        timeout=30,
+    )
+    probe.raise_for_status()
+    cr = probe.headers.get("Content-Range", "")
+    total = 0
+    if "/" in cr:
+        try:
+            total = int(cr.split("/", 1)[1])
+        except ValueError:
+            total = 0
+    if total <= 1:
+        data = probe.json()
+        return data if isinstance(data, list) else []
+
+    def _fetch_page(offset: int) -> List[Dict[str, Any]]:
+        resp = _HTTP.get(
+            base,
+            params={"select": columns},
+            headers={**headers, "Range": f"{offset}-{offset + page_size - 1}"},
+            timeout=30,
+        )
+        resp.raise_for_status()
+        page = resp.json()
+        return page if isinstance(page, list) else []
+
+    offsets = list(range(0, total, page_size))
+    rows: List[Dict[str, Any]] = []
+    with ThreadPoolExecutor(max_workers=min(8, len(offsets))) as pool:
+        for page in pool.map(_fetch_page, offsets):
+            rows.extend(page)
+    return rows
 
 
 def _get_supabase():
@@ -49,33 +119,44 @@ class ReportDataStore:
         # Lineup detail cache: (game_id, player_name) -> {team, venue, position}
         self._lineup_detail: Dict[Tuple[str,str], Dict[str,str]] = {}
         self._data_source: str = "supabase"
+        self._all_lineups_loaded = False
+        self._lineups_lock = threading.Lock()
 
-    def _load_lineups_for_game(self, game_id: str):
-        """Lazy-load lineups for a game from Supabase."""
-        if not game_id or game_id in self._lineups_loaded:
+    def load_all_lineups(self):
+        """Load every lineup row once instead of one query per game.
+
+        Player/goalie endpoints looped over the game ids of a player and called
+        `_load_lineups_for_game` for each, i.e. hundreds of sequential
+        round-trips on a cold request (measured ~1 minute).
+        """
+        if self._all_lineups_loaded:
             return
-        sb = _get_supabase()
-        try:
-            resp = (
-                sb.table("pwhl_lineups")
-                .select("game_id,name,toi,team,venue,position")
-                .eq("game_id", int(game_id))
-                .execute()
-            )
-            for row in resp.data or []:
+        with self._lineups_lock:
+            if self._all_lineups_loaded:
+                return
+            try:
+                rows = _rest_fetch_all("pwhl_lineups", _LINEUP_COLUMNS)
+            except Exception:
+                return
+            for row in rows:
+                gid = str(row.get("game_id") or "")
                 name = (row.get("name") or "").strip()
-                if not name:
+                if not gid or not name:
                     continue
-                toi = int(row.get("toi") or 0)
-                self.toi_lookup[(str(game_id), name)] = toi
-                self._lineup_detail[(str(game_id), name)] = {
+                self.toi_lookup[(gid, name)] = int(row.get("toi") or 0)
+                self._lineup_detail[(gid, name)] = {
                     "team": (row.get("team") or "").strip(),
                     "venue": (row.get("venue") or "").strip(),
                     "position": (row.get("position") or "").strip(),
                 }
-        except Exception:
-            pass
-        self._lineups_loaded.add(game_id)
+                self._lineups_loaded.add(gid)
+            self._all_lineups_loaded = True
+
+    def _load_lineups_for_game(self, game_id: str):
+        """Ensure lineups are available; the bulk load covers every game at once."""
+        if not game_id or game_id in self._lineups_loaded:
+            return
+        self.load_all_lineups()
 
     def load(self, force: bool = False):
         if self.loaded and not force:
@@ -102,25 +183,7 @@ class ReportDataStore:
 
     def _fetch_pbp_rows_supabase(self) -> List[Dict[str, str]]:
         """Fetch all PBP rows from Supabase, returning internal-format dicts."""
-        sb = _get_supabase()
-        # Supabase client paginates at 1000 rows; we need all rows.
-        all_rows: List[Dict[str, Any]] = []
-        page_size = 1000
-        offset = 0
-        while True:
-            resp = (
-                sb.table("pwhl_pbp")
-                .select("*")
-                .range(offset, offset + page_size - 1)
-                .execute()
-            )
-            batch = resp.data or []
-            if not batch:
-                break
-            all_rows.extend(batch)
-            if len(batch) < page_size:
-                break
-            offset += page_size
+        all_rows = _rest_fetch_all("pwhl_pbp", _PBP_COLUMNS)
 
         # Map Supabase column names to the internal keys used by _process_pbp_rows
         mapped: List[Dict[str, str]] = []
