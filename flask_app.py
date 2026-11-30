@@ -1,5 +1,5 @@
 
-from flask import Flask, render_template, jsonify, request, send_from_directory, Response, url_for
+from flask import Flask, render_template, jsonify, request, send_from_directory, Response, url_for, redirect
 from flask_cors import CORS
 import requests
 import json
@@ -818,11 +818,13 @@ def report_video_events():
 
 @app.route('/')
 def index():
-    return render_template('index.html')
+    """Home is the schedule view until a dedicated landing page exists."""
+    return render_template('schedule.html')
 
 @app.route('/schedule')
 def schedule_page():
-    return render_template('schedule.html')
+    # Canonical URL is "/" now; keep the old path working for bookmarks/links.
+    return redirect(url_for('index'))
 
 @app.route('/report')
 def report_page():
