@@ -74,14 +74,20 @@ def _sb_fetch_range(
     return resp.json()
 
 
-def _sb_fetch_all(
+def _sb_iter_pages(
     url: str,
     key: str,
     table: str,
     params: dict[str, str],
     page_size: int = 1000,
-) -> list[dict[str, Any]]:
-    # Probe total count first so we can fan out pages in parallel over pooled keep-alive TLS.
+):
+    """Yield Supabase result pages one at a time.
+
+    Callers that transform rows (rather than just collecting them) should use
+    this instead of `_sb_fetch_all`, so the raw page and its parsed copy are
+    never both fully resident.
+    """
+    page_size = max(1, min(int(page_size), 1000))
     resp = _SB_SESSION.get(
         f"{url}/rest/v1/{table}",
         params=params,
@@ -103,13 +109,14 @@ def _sb_fetch_all(
         except ValueError:
             total = 0
     if total <= 0:
-        return []
+        return
     if total == 1:
         data = resp.json()
-        return data if isinstance(data, list) else []
+        if isinstance(data, list):
+            yield data
+        return
 
     offsets = list(range(0, total, page_size))
-    out: list[dict[str, Any]] = []
     with ThreadPoolExecutor(max_workers=min(8, max(1, len(offsets)))) as ex:
         futs = [
             ex.submit(_sb_fetch_range, url, key, table, params, off, page_size)
@@ -118,7 +125,19 @@ def _sb_fetch_all(
         for fut in futs:
             chunk = fut.result()
             if chunk:
-                out.extend(chunk)
+                yield chunk
+
+
+def _sb_fetch_all(
+    url: str,
+    key: str,
+    table: str,
+    params: dict[str, str],
+    page_size: int = 1000,
+) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for chunk in _sb_iter_pages(url, key, table, params, page_size):
+        out.extend(chunk)
     return out
 
 

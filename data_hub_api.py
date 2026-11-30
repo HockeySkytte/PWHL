@@ -11,18 +11,19 @@ from __future__ import annotations
 
 import csv
 import io
+import itertools
+import sys
 import threading
 import time
 from typing import Any, Callable
 
 from flask import Blueprint, Response, jsonify, request
 
-from line_tool_api import _load_supabase_creds, _norm_name
+from line_tool_api import _load_supabase_creds, _load_teams, _norm_name
 from player_pages_api import (
-    _code_to_team_name_map,
-    _load_player_pages_cache,
     _safe_float,
     _sb_fetch_all,
+    _sb_iter_pages,
     _shift_bucket,
     _strength_matches,
 )
@@ -85,7 +86,7 @@ _PBP_CACHE: list[dict[str, Any]] | None = None
 _PBP_TS = 0.0
 
 _SHIFTS_LOCK = threading.Lock()
-_SHIFTS_CACHE: list[dict[str, Any]] | None = None
+_SHIFTS_CACHE: list[tuple] | None = None
 _SHIFTS_TS = 0.0
 
 _SCHED_LOCK = threading.Lock()
@@ -203,12 +204,14 @@ def _load_full_pbp_cache(force: bool = False) -> list[dict[str, Any]]:
             "home_players_names,away_players_names,x,y,xg,score_state,box_id,season,state,"
             "video_time,video_url"
         )
-        raw = _sb_fetch_all(
-            url,
-            key,
-            "pwhl_pbp",
-            {"select": cols, "order": "game_date.desc,game_id.desc,event_id.asc"},
-            page_size=1000,
+        raw = itertools.chain.from_iterable(
+            _sb_iter_pages(
+                url,
+                key,
+                "pwhl_pbp",
+                {"select": cols, "order": "game_date.desc,game_id.desc,event_id.asc"},
+                page_size=1000,
+            )
         )
         out: list[dict[str, Any]] = []
         for r in raw:
@@ -220,11 +223,6 @@ def _load_full_pbp_cache(force: bool = False) -> list[dict[str, Any]]:
             opp = away if is_home else home
             hn = str(r.get("home_players_names") or "").strip()
             an = str(r.get("away_players_names") or "").strip()
-            on_all = tuple(
-                _norm_name(x)
-                for txt in (hn, an) if txt
-                for x in txt.split(",") if x.strip()
-            )
             xv = _safe_float(r.get("x"))
             yv = _safe_float(r.get("y"))
             xgv = _safe_float(r.get("xg"))
@@ -261,7 +259,6 @@ def _load_full_pbp_cache(force: bool = False) -> list[dict[str, Any]]:
                 "box_id": str(r.get("box_id") or "").strip(),
                 "on_ice_home": hn,
                 "on_ice_away": an,
-                "_on_ice_norm": set(on_all),
                 "video_time": int(vt) if vt is not None else None,
                 "video_url": v_play,
             })
@@ -270,7 +267,14 @@ def _load_full_pbp_cache(force: bool = False) -> list[dict[str, Any]]:
         return out
 
 
-def _load_shifts_rows_cache(force: bool = False) -> list[dict[str, Any]]:
+def _load_shifts_rows_cache(force: bool = False) -> list[tuple]:
+    """Every PWHL shift as a compact tuple ordered like ``SHIFT_KEYS``.
+
+    85k enriched dicts cost ~185 MB (each row carried a set of normalized
+    player names on top of ~15 fields). Tuples plus interned repeated strings
+    keep the same data in a fraction of that, and rows are expanded back to
+    dicts only for the page or CSV currently being returned.
+    """
     global _SHIFTS_CACHE, _SHIFTS_TS
     now = time.time()
     with _SHIFTS_LOCK:
@@ -280,25 +284,26 @@ def _load_shifts_rows_cache(force: bool = False) -> list[dict[str, Any]]:
         if not url or not key:
             return []
 
-        base_cache = _load_player_pages_cache()
-        pid_to_name = base_cache.get("pid_to_name") or {}
-        code_to_name = _code_to_team_name_map(base_cache)
+        pid_to_name = _player_directory()[2]
+        code_to_name = {str(t.get("code") or "").upper(): str(t.get("name") or "") for t in _load_teams()}
         _, tracked_by_gid = _load_tracked_games_cache()
 
-        raw = _sb_fetch_all(
-            url,
-            key,
-            "pwhl_shifts",
-            {
-                "select": (
-                    "game_id,season,state,team,period,shift_index,strength_state,"
-                    "duration,player_id,players_numbers,goalie_id,video_start,video_end"
-                ),
-                "order": "game_id.desc,period.asc,shift_index.asc",
-            },
-            page_size=1000,
+        raw = itertools.chain.from_iterable(
+            _sb_iter_pages(
+                url,
+                key,
+                "pwhl_shifts",
+                {
+                    "select": (
+                        "game_id,season,state,team,period,shift_index,strength_state,"
+                        "duration,player_id,players_numbers,goalie_id,video_start,video_end"
+                    ),
+                    "order": "game_id.desc,period.asc,shift_index.asc",
+                },
+                page_size=1000,
+            )
         )
-        out: list[dict[str, Any]] = []
+        out: list[tuple] = []
         for r in raw:
             gid_s = str(r.get("game_id") or "").strip()
             t_code = str(r.get("team") or "").strip().upper()
@@ -333,69 +338,146 @@ def _load_shifts_rows_cache(force: bool = False) -> list[dict[str, Any]]:
             dur = _safe_float(r.get("duration"))
             vs = _safe_float(r.get("video_start"))
             ve = _safe_float(r.get("video_end"))
-            sstate = str(r.get("strength_state") or "").strip()
-            out.append({
-                "game_id": gid_s,
-                "date": date_s,
-                "season": str(r.get("season") or "").strip(),
-                "state": str(r.get("state") or "").strip(),
-                "team": t_full,
-                "team_code": t_code,
-                "opponent": opp_t,
-                "period": str(r.get("period") or "").strip(),
-                "shift_index": int(r.get("shift_index") or 0),
-                "strength_state": sstate,
-                "_bucket": _shift_bucket(sstate),
-                "duration": round(dur, 1) if dur is not None else None,
-                "players": p_str,
-                "_players_norm": {_norm_name(x) for x in pnames},
-                "players_numbers": str(r.get("players_numbers") or "").strip(),
-                "goalie": gnm,
-                "video_start": round(vs, 1) if vs is not None else None,
-                "video_end": round(ve, 1) if ve is not None else None,
-            })
+            out.append(
+                (
+                    gid_s,
+                    sys.intern(date_s),
+                    sys.intern(str(r.get("season") or "").strip()),
+                    sys.intern(str(r.get("state") or "").strip()),
+                    sys.intern(t_full),
+                    sys.intern(opp_t),
+                    sys.intern(str(r.get("period") or "").strip()),
+                    int(r.get("shift_index") or 0),
+                    sys.intern(str(r.get("strength_state") or "").strip()),
+                    round(dur, 1) if dur is not None else None,
+                    p_str,
+                    sys.intern(str(r.get("players_numbers") or "").strip()),
+                    sys.intern(gnm),
+                    round(vs, 1) if vs is not None else None,
+                    round(ve, 1) if ve is not None else None,
+                )
+            )
         _SHIFTS_CACHE = out
         _SHIFTS_TS = time.time()
         return out
 
 
+_PLAYER_DIR_LOCK = threading.Lock()
+_PLAYER_DIR_CACHE: tuple[list[str], list[str], dict[int, str]] | None = None
+_PLAYER_DIR_TS = 0.0
+
+
+def _player_directory() -> tuple[list[str], list[str], dict[int, str]]:
+    """(skaters, goalies, player_id -> name) from the small `pwhl_players` table.
+
+    The Data page only needs names for its dropdowns; loading the full
+    player-pages cache (tens of MB of shot events) for that was a big part of
+    the deploy's memory use.
+    """
+    global _PLAYER_DIR_CACHE, _PLAYER_DIR_TS
+    now = time.time()
+    with _PLAYER_DIR_LOCK:
+        if _PLAYER_DIR_CACHE is not None and (now - _PLAYER_DIR_TS) < _HUB_TTL:
+            return _PLAYER_DIR_CACHE
+        url, key = _load_supabase_creds()
+        if not url or not key:
+            return ([], [], {})
+        try:
+            rows = _sb_fetch_all(
+                url, key, "pwhl_players", {"select": "player_id,name,position"}, page_size=1000
+            )
+        except Exception as e:
+            print(f"Data hub: could not load pwhl_players: {e}")
+            return ([], [], {})
+        skaters: set[str] = set()
+        goalies: set[str] = set()
+        id_map: dict[int, str] = {}
+        for r in rows:
+            nm = str(r.get("name") or "").strip()
+            if not nm:
+                continue
+            try:
+                id_map[int(r.get("player_id"))] = nm
+            except (TypeError, ValueError):
+                pass
+            if str(r.get("position") or "").strip().upper() in ("G", "GOALIE"):
+                goalies.add(nm)
+            else:
+                skaters.add(nm)
+        val = (sorted(skaters, key=str.lower), sorted(goalies, key=str.lower), id_map)
+        _PLAYER_DIR_CACHE = val
+        _PLAYER_DIR_TS = time.time()
+        return val
+
+
 def _build_players_rows(seasons: list[str] | None = None, states: list[str] | None = None) -> list[dict[str, Any]]:
-    cache = _load_player_pages_cache()
-    profiles = cache.get("profiles") or {}
-    norm_profiles = {_norm_name(k): v for k, v in profiles.items()}
+    """Per-player season GP/TOI from `pwhl_lineups` + `pwhl_players`.
+
+    Uses two small column projections instead of the full player-pages cache
+    (~80 MB of shot events) that this dataset does not need.
+    """
+    url, key = _load_supabase_creds()
+    if not url or not key:
+        return []
+    try:
+        lineup_rows = _sb_fetch_all(
+            url,
+            key,
+            "pwhl_lineups",
+            {"select": "game_id,game_date,season,state,team,name,position,toi,number"},
+            page_size=1000,
+        )
+        player_rows = _sb_fetch_all(
+            url,
+            key,
+            "pwhl_players",
+            {"select": "player_id,name,jersey_number,position"},
+            page_size=1000,
+        )
+    except Exception as e:
+        print(f"Data hub: could not load player rows: {e}")
+        return []
+
+    by_norm: dict[str, dict[str, Any]] = {}
+    for pr in player_rows:
+        nm = str(pr.get("name") or "").strip()
+        if nm:
+            by_norm[_norm_name(nm)] = pr
+
     s_set = set(seasons) if seasons else None
     st_set = set(states) if states else None
 
     agg: dict[tuple[str, str, str], dict[str, Any]] = {}
-    for lr in cache.get("lineups") or []:
-        if lr.get("toiSec", 0.0) <= 0:
+    for lr in lineup_rows:
+        toi = _safe_float(lr.get("toi")) or 0.0
+        if toi <= 0:
             continue
-        season = lr.get("season") or ""
-        state = lr.get("state") or ""
+        season = str(lr.get("season") or "")
+        state = str(lr.get("state") or "")
         if s_set and season not in s_set:
             continue
         if st_set and state not in st_set:
             continue
-        nm = lr.get("name") or ""
-        tm = lr.get("team") or ""
-        key = (nm, tm, season)
-        rec = agg.get(key)
+        nm = str(lr.get("name") or "")
+        tm = str(lr.get("team") or "")
+        key3 = (nm, tm, season)
+        rec = agg.get(key3)
         if rec is None:
-            prof = profiles.get(nm) or norm_profiles.get(_norm_name(nm)) or {}
+            prof = by_norm.get(_norm_name(nm)) or {}
             rec = {
-                "player_id": prof.get("playerId") or "",
+                "player_id": prof.get("player_id") or "",
                 "name": nm,
                 "team": tm,
-                "jersey": prof.get("jersey") or "",
-                "position": lr.get("position") or prof.get("position") or "",
+                "jersey": str(prof.get("jersey_number") or lr.get("number") or ""),
+                "position": str(lr.get("position") or prof.get("position") or ""),
                 "season": season,
                 "games": set(),
                 "toi_sec": 0.0,
             }
-            agg[key] = rec
-        if lr.get("gameId") is not None:
-            rec["games"].add(lr["gameId"])
-        rec["toi_sec"] += float(lr.get("toiSec") or 0.0)
+            agg[key3] = rec
+        if lr.get("game_id") is not None:
+            rec["games"].add(lr["game_id"])
+        rec["toi_sec"] += toi
 
     out: list[dict[str, Any]] = []
     for rec in agg.values():
@@ -559,6 +641,10 @@ DATASET_COLUMNS: dict[str, list[dict[str, str]]] = {
 }
 
 
+SHIFT_KEYS: list[str] = [c["key"] for c in DATASET_COLUMNS["shifts"]]
+_SHIFT_IDX: dict[str, int] = {k: i for i, k in enumerate(SHIFT_KEYS)}
+
+
 def _match_position(pos_val: str, pos_filter: str) -> bool:
     pf = pos_filter.strip().upper()
     if not pf or pf == "ALL":
@@ -595,6 +681,21 @@ def _sort_rows(rows: list[dict[str, Any]], sort_by: str, sort_dir: str) -> list[
     empty = [r for r in rows if r.get(sort_by) in (None, "")]
     non_empty.sort(key=_key, reverse=rev)
     return non_empty + empty
+
+
+def _row_on_ice_norm(row: dict[str, Any]) -> set[str]:
+    """Normalized on-ice names for one PBP row (built on demand).
+
+    The cache stores the raw display strings only; materializing a set per row
+    cost tens of MB across the 26k-row PBP table.
+    """
+    names: set[str] = set()
+    for txt in (row.get("on_ice_home") or "", row.get("on_ice_away") or ""):
+        for part in txt.replace(" - ", ",").split(","):
+            part = part.strip()
+            if part:
+                names.add(_norm_name(part))
+    return names
 
 
 def _filter_pbp_rows(args: dict[str, Any]) -> list[dict[str, Any]]:
@@ -644,7 +745,7 @@ def _filter_pbp_rows(args: dict[str, Any]) -> list[dict[str, Any]]:
                 continue
         if strengths and not _strength_matches(r["strength"], strengths, is_goalie=False):
             continue
-        if oi_set and not oi_set.issubset(r["_on_ice_norm"]):
+        if oi_set and not oi_set.issubset(_row_on_ice_norm(r)):
             continue
         if search:
             hay = f"{r['date']} {r['game_id']} {r['event']} {r['team_for']} {r['team_against']} {r['shooter']} {r['assist1']} {r['assist2']} {r['goalie']}".lower()
@@ -654,52 +755,80 @@ def _filter_pbp_rows(args: dict[str, Any]) -> list[dict[str, Any]]:
     return out
 
 
-def _filter_shifts_rows(args: dict[str, Any]) -> list[dict[str, Any]]:
+def _filter_shifts_rows(args: dict[str, Any]) -> list[tuple]:
     rows = _load_shifts_rows_cache()
+    idx = _SHIFT_IDX
     team_norm = _norm_name(args["team"]) if args["team"] != "All" else ""
     s_set = set(args["seasons"])
     st_set = set(args["states"])
     g_set = set(args["games"])
     opp_set = {_norm_name(x) for x in args["opponents"]}
-    pl_set = {_norm_name(x) for x in args["players"]}
+    req_players = {_norm_name(x) for x in (args["players"] + args["onice"])}
     gl_set = {_norm_name(x) for x in args["goalies"]}
-    oi_set = {_norm_name(x) for x in args["onice"]}
-    req_players = pl_set | oi_set
     per_set = set(args["periods"])
     str_bkts = {_shift_bucket(s) if s.lower() not in ("5v5", "pp", "sh", "other") else s.lower() for s in args["strengths"]}
     df, dt = args["date_from"], args["date_to"]
     search = args["search"].lower()
 
-    out: list[dict[str, Any]] = []
+    out: list[tuple] = []
     for r in rows:
-        if s_set and r["season"] not in s_set:
+        if s_set and r[idx["season"]] not in s_set:
             continue
-        if st_set and r["state"] not in st_set:
+        if st_set and r[idx["state"]] not in st_set:
             continue
-        if g_set and r["game_id"] not in g_set:
+        if g_set and r[idx["game_id"]] not in g_set:
             continue
-        if df and r["date"] and r["date"] < df:
+        if df and r[idx["date"]] and r[idx["date"]] < df:
             continue
-        if dt and r["date"] and r["date"] > dt:
+        if dt and r[idx["date"]] and r[idx["date"]] > dt:
             continue
-        if team_norm and _norm_name(r["team"]) != team_norm:
+        if team_norm and _norm_name(r[idx["team"]]) != team_norm:
             continue
-        if opp_set and _norm_name(r["opponent"]) not in opp_set:
+        if opp_set and _norm_name(r[idx["opponent"]]) not in opp_set:
             continue
-        if per_set and r["period"] not in per_set:
+        if per_set and r[idx["period"]] not in per_set:
             continue
-        if str_bkts and r["_bucket"] not in str_bkts:
+        if str_bkts and _shift_bucket(r[idx["strength_state"]]) not in str_bkts:
             continue
-        if gl_set and _norm_name(r["goalie"]) not in gl_set:
+        if gl_set and _norm_name(r[idx["goalie"]]) not in gl_set:
             continue
-        if req_players and not (req_players & r["_players_norm"]):
-            continue
+        if req_players:
+            names = {_norm_name(x) for x in str(r[idx["players"]]).split(",") if x.strip()}
+            if not (req_players & names):
+                continue
         if search:
-            hay = f"{r['game_id']} {r['date']} {r['team']} {r['opponent']} {r['strength_state']} {r['players']} {r['goalie']}".lower()
+            hay = (
+                f"{r[idx['game_id']]} {r[idx['date']]} {r[idx['team']]} {r[idx['opponent']]} "
+                f"{r[idx['strength_state']]} {r[idx['players']]} {r[idx['goalie']]}"
+            ).lower()
             if search not in hay:
                 continue
         out.append(r)
     return out
+
+
+def _sort_shift_rows(rows: list[tuple], sort_by: str, sort_dir: str) -> list[tuple]:
+    i = _SHIFT_IDX.get(sort_by)
+    if i is None:
+        return rows
+    rev = sort_dir.lower() != "asc"
+
+    def _key(r: tuple) -> tuple[int, Any]:
+        v = r[i]
+        if v is None or v == "":
+            return (1, "")
+        if isinstance(v, (int, float)):
+            return (0, float(v))
+        s = str(v).strip()
+        try:
+            return (0, float(s))
+        except ValueError:
+            return (0, s.lower())
+
+    non_empty = [r for r in rows if r[i] not in (None, "")]
+    empty = [r for r in rows if r[i] in (None, "")]
+    non_empty.sort(key=_key, reverse=rev)
+    return non_empty + empty
 
 
 def _filter_players_rows(args: dict[str, Any]) -> list[dict[str, Any]]:
@@ -830,23 +959,31 @@ def _parse_query_args() -> dict[str, Any]:
     }
 
 
-def _query_dataset(args: dict[str, Any]) -> tuple[str, list[dict[str, Any]], list[dict[str, str]]]:
+def _query_dataset(args: dict[str, Any]) -> tuple[str, list[Any], list[dict[str, str]]]:
     ds = args["dataset"]
     if ds not in DATASET_COLUMNS:
         ds = "pbp"
     if ds == "pbp":
-        rows = _filter_pbp_rows(args)
+        rows: list[Any] = _filter_pbp_rows(args)
+        if args["sort_by"]:
+            rows = _sort_rows(rows, args["sort_by"], args["sort_dir"])
     elif ds == "shifts":
         rows = _filter_shifts_rows(args)
+        if args["sort_by"]:
+            rows = _sort_shift_rows(rows, args["sort_by"], args["sort_dir"])
     elif ds == "players":
         rows = _filter_players_rows(args)
+        if args["sort_by"]:
+            rows = _sort_rows(rows, args["sort_by"], args["sort_dir"])
     elif ds == "schedule":
         rows = _filter_schedule_rows(args)
+        if args["sort_by"]:
+            rows = _sort_rows(rows, args["sort_by"], args["sort_dir"])
     else:
         rows = _filter_tracking_rows(args)
+        if args["sort_by"]:
+            rows = _sort_rows(rows, args["sort_by"], args["sort_dir"])
 
-    if args["sort_by"]:
-        rows = _sort_rows(rows, args["sort_by"], args["sort_dir"])
     return ds, rows, DATASET_COLUMNS[ds]
 
 
@@ -856,15 +993,13 @@ def _public_row(row: dict[str, Any]) -> dict[str, Any]:
 
 @data_hub_bp.route("/api/data/filters")
 def data_filters():
-    cache = _load_player_pages_cache()
     sched = _build_schedule_rows()
-    teams = sorted(
-        {str(info.get("name") or "").strip() for info in (cache.get("teams_by_name") or {}).values() if info.get("name")}
+    players, goalies, _ = _player_directory()
+    teams = sorted({str(t.get("name") or "").strip() for t in _load_teams() if t.get("name")})
+    seasons = sorted(_SEASON_MAPPING, reverse=True) or sorted(
+        {str(g.get("season") or "") for g in sched if g.get("season")}, reverse=True
     )
-    seasons = sorted((cache.get("seasons") or []), reverse=True)
-    states = cache.get("season_states") or ["Regular Season", "Playoffs"]
-    players = sorted(cache.get("skaters") or [])
-    goalies = sorted(cache.get("goalies") or [])
+    states = ["Regular Season", "Playoffs"]
     onice = sorted(set(players) | set(goalies))
     periods = ["1", "2", "3", "OT"]
     events = ["Shot", "Goal", "Block", "Miss", "Penalty"]
@@ -988,7 +1123,10 @@ def data_query():
     total_pages = max(1, (total + page_size - 1) // page_size)
     page = min(page, total_pages)
     start = (page - 1) * page_size
-    page_rows = [_public_row(r) for r in rows[start : start + page_size]]
+    if ds == "shifts":
+        page_rows = [dict(zip(SHIFT_KEYS, r)) for r in rows[start : start + page_size]]
+    else:
+        page_rows = [_public_row(r) for r in rows[start : start + page_size]]
 
     return jsonify({
         "dataset": ds,
@@ -1011,6 +1149,8 @@ def data_export():
     writer.writerow([c["label"] for c in columns])
     keys = [c["key"] for c in columns]
     for r in rows:
+        if ds == "shifts":
+            r = dict(zip(SHIFT_KEYS, r))
         writer.writerow(["" if r.get(k) is None else r.get(k) for k in keys])
 
     team_slug = args["team"].lower().replace(" ", "_") if args["team"] != "All" else "all"

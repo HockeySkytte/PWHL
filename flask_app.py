@@ -733,13 +733,15 @@ app.register_blueprint(game_page_bp)
 
 
 def _prewarm_caches() -> None:
-    """Warm hot schedule & Supabase caches in a background daemon thread."""
+    """Warm hot schedule caches in a background daemon thread.
+
+    The player-pages cache is deliberately not prewarmed: it holds tens of MB
+    of shot events and pushed the 512 MB Render instance into OOM at boot.
+    """
     try:
-        from player_pages_api import _load_player_pages_cache
-        with ThreadPoolExecutor(max_workers=3) as ex:
+        with ThreadPoolExecutor(max_workers=2) as ex:
             ex.submit(_get_parsed_schedule_games, 11)
             ex.submit(_get_parsed_schedule_games, 8)
-            ex.submit(_load_player_pages_cache)
     except Exception:
         pass
 

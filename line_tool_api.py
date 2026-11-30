@@ -8,6 +8,7 @@ in-memory TTL caching.
 from __future__ import annotations
 
 import csv
+import itertools
 import json
 import os
 import re
@@ -140,8 +141,16 @@ def _load_teams() -> list[dict[str, str]]:
 
 
 class _TTLCache:
-    def __init__(self, ttl_s: float = 600.0):
+    """Small TTL cache with an optional entry cap.
+
+    The cap matters on memory-constrained hosts: shift/PBP payloads are tens of
+    megabytes each, so an unbounded cache would grow with every team or season
+    the user opens.
+    """
+
+    def __init__(self, ttl_s: float = 600.0, max_entries: int | None = None):
         self.ttl_s = ttl_s
+        self.max_entries = max_entries
         self._lock = threading.Lock()
         self._data: dict[Any, tuple[float, Any]] = {}
 
@@ -158,6 +167,9 @@ class _TTLCache:
 
     def set(self, key: Any, val: Any) -> None:
         with self._lock:
+            if self.max_entries and key not in self._data and len(self._data) >= self.max_entries:
+                # Drop the oldest entry (dicts preserve insertion order).
+                self._data.pop(next(iter(self._data)), None)
             self._data[key] = (time.time(), val)
 
 
@@ -172,10 +184,13 @@ class PWHLLineToolStore:
             self.name_to_code[_norm_name(t["name"])] = t["code"]
             self.name_to_code[t["code"]] = t["code"]
 
-        self._players_cache = _TTLCache(ttl_s=1800.0)
-        self._shifts_cache = _TTLCache(ttl_s=900.0)
-        self._pbp_cache = _TTLCache(ttl_s=900.0)
-        self._img_cache = _TTLCache(ttl_s=86400.0)
+        # Memory caps: a team-season of shifts is ~30 MB and a season of PBP
+        # ~35 MB once parsed, so keep only a handful of entries alive.
+        self._players_cache = _TTLCache(ttl_s=1800.0, max_entries=1)
+        self._shifts_cache = _TTLCache(ttl_s=900.0, max_entries=3)
+        self._pbp_cache = _TTLCache(ttl_s=900.0, max_entries=2)
+        self._league_cache = _TTLCache(ttl_s=900.0, max_entries=4)
+        self._img_cache = _TTLCache(ttl_s=86400.0, max_entries=256)
         self._load_locks: dict[str, threading.Lock] = {}
         self._meta_lock = threading.Lock()
 
@@ -198,7 +213,16 @@ class PWHLLineToolStore:
             return su
         return self.name_to_code.get(_norm_name(s), "")
 
-    def _sb_fetch_all(self, path_and_query: str, page_size: int = 1000) -> list[dict[str, Any]]:
+    def _sb_iter_pages(self, path_and_query: str, page_size: int = 1000):
+        """Yield Supabase result pages one at a time.
+
+        Pages are still fetched in parallel, but the caller converts each page
+        immediately instead of keeping the whole raw table and the parsed copy
+        in memory at the same time.
+        """
+        # PostgREST never returns more than 1000 rows per request, so a larger
+        # page size would silently skip rows when computing offsets.
+        page_size = max(1, min(int(page_size), 1000))
         sb_url, sb_key = _load_supabase_creds()
         base_url = f"{sb_url}/rest/v1/{path_and_query}"
         headers = {
@@ -221,10 +245,12 @@ class PWHLLineToolStore:
             except ValueError:
                 total = 0
         if total <= 0:
-            return []
+            return
         if total == 1:
             data = probe.json()
-            return data if isinstance(data, list) else []
+            if isinstance(data, list):
+                yield data
+            return
 
         def _fetch_page(off: int) -> list[dict[str, Any]]:
             r = _LT_SB_SESSION.get(
@@ -236,12 +262,16 @@ class PWHLLineToolStore:
             batch = r.json()
             return batch if isinstance(batch, list) else []
 
-        offsets = list(range(0, total, page_size))
-        out: list[dict[str, Any]] = []
-        with ThreadPoolExecutor(max_workers=min(8, max(1, len(offsets)))) as ex:
+        offsets = range(0, total, page_size)
+        with ThreadPoolExecutor(max_workers=min(8, len(offsets))) as ex:
             for chunk in ex.map(_fetch_page, offsets):
                 if chunk:
-                    out.extend(chunk)
+                    yield chunk
+
+    def _sb_fetch_all(self, path_and_query: str, page_size: int = 1000) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        for chunk in self._sb_iter_pages(path_and_query, page_size):
+            out.extend(chunk)
         return out
 
     def get_players_map(self) -> dict[str, dict[str, Any]]:
@@ -274,9 +304,11 @@ class PWHLLineToolStore:
             self._players_cache.set("all", pmap)
             return pmap
 
-    def get_team_shifts(self, team_code: str, season: str) -> list[dict[str, Any]]:
+    def get_team_shifts(self, team_code: str, season: str, cache: bool = True) -> list[dict[str, Any]]:
         tc = team_code.upper().strip()
         ck = (tc, season)
+        if not cache:
+            return self._fetch_team_shifts(tc, season)
         cached = self._shifts_cache.get(ck)
         if cached is not None:
             return cached
@@ -284,17 +316,22 @@ class PWHLLineToolStore:
             cached = self._shifts_cache.get(ck)
             if cached is not None:
                 return cached
-            q = urllib.parse.urlencode(
-                {
-                    "select": "shift_index,game_id,state,team,player_id,goalie_id,period,duration,strength_state",
-                    "team": f"eq.{tc}",
-                    "season": f"eq.{season}",
-                    "order": "game_id.asc,shift_index.asc",
-                }
-            )
-            raw = self._sb_fetch_all(f"pwhl_shifts?{q}")
-            parsed: list[dict[str, Any]] = []
-            for r in raw:
+            parsed = self._fetch_team_shifts(tc, season)
+            self._shifts_cache.set(ck, parsed)
+            return parsed
+
+    def _fetch_team_shifts(self, tc: str, season: str) -> list[dict[str, Any]]:
+        q = urllib.parse.urlencode(
+            {
+                "select": "shift_index,game_id,state,team,player_id,goalie_id,period,duration,strength_state",
+                "team": f"eq.{tc}",
+                "season": f"eq.{season}",
+                "order": "game_id.asc,shift_index.asc",
+            }
+        )
+        parsed: list[dict[str, Any]] = []
+        for page in self._sb_iter_pages(f"pwhl_shifts?{q}"):
+            for r in page:
                 pids = tuple(p for p in str(r.get("player_id") or "").split() if p)
                 gid_goalie = str(r.get("goalie_id")) if r.get("goalie_id") not in (None, "") else ""
                 all_pids = frozenset(pids + ((gid_goalie,) if gid_goalie else ()))
@@ -312,16 +349,57 @@ class PWHLLineToolStore:
                         "strength_state": str(r.get("strength_state") or "").strip(),
                     }
                 )
-            self._shifts_cache.set(ck, parsed)
-            return parsed
+        return parsed
 
-    def get_all_shifts_for_season(self, season: str) -> dict[str, list[dict[str, Any]]]:
-        codes = [t["code"] for t in self.teams]
-        missing = [c for c in codes if self._shifts_cache.get((c, season)) is None]
-        if missing:
-            with ThreadPoolExecutor(max_workers=min(8, len(missing))) as pool:
-                list(pool.map(lambda c: self.get_team_shifts(c, season), missing))
-        return {c: self.get_team_shifts(c, season) for c in codes}
+    def iter_season_team_shifts(self, season: str):
+        """Yield ``(team_code, shifts)`` one team at a time.
+
+        League-wide views used to materialise every team's parsed shift rows at
+        once (~85k dicts, hundreds of MB). Iterating keeps only one team alive.
+        """
+        for team in self.teams:
+            yield team["code"], self.get_team_shifts(team["code"], season, cache=False)
+
+    @staticmethod
+    def shift_key(game_id: int, shift_index: int) -> int:
+        """Pack a (game_id, shift_index) pair into one int for compact sets."""
+        return int(game_id) * 1_000_000 + int(shift_index)
+
+    def get_league_shift_index(
+        self, season: str, state: str = "all", strength: str = "all"
+    ) -> tuple[set[int], float]:
+        """League-wide shift keys and total shift duration for a season slice.
+
+        Only the five columns needed for the baseline are fetched, so the result
+        is a few MB instead of the full 85k-row shift payload.
+        """
+        ck = ("league", season, (state or "all").strip().lower(), (strength or "all").strip())
+        cached = self._league_cache.get(ck)
+        if cached is not None:
+            return cached
+        with self._lock_for(f"lg:{ck}"):
+            cached = self._league_cache.get(ck)
+            if cached is not None:
+                return cached
+            q = urllib.parse.urlencode(
+                {
+                    "select": "game_id,shift_index,state,duration,strength_state",
+                    "season": f"eq.{season}",
+                }
+            )
+            keys: set[int] = set()
+            dur = 0.0
+            for page in self._sb_iter_pages(f"pwhl_shifts?{q}"):
+                for r in page:
+                    if not _match_season_state(str(r.get("state") or "").strip().lower(), state):
+                        continue
+                    if not _match_strength(str(r.get("strength_state") or "").strip(), strength):
+                        continue
+                    keys.add(int(r["game_id"]) * 1_000_000 + int(r["shift_index"]))
+                    dur += max(0.0, float(r.get("duration") or 0.0))
+            val = (keys, dur)
+            self._league_cache.set(ck, val)
+            return val
 
     def get_season_pbp(self, season: str) -> list[dict[str, Any]]:
         cached = self._pbp_cache.get(season)
@@ -344,7 +422,9 @@ class PWHLLineToolStore:
                     "order": "game_id.asc,id.asc",
                 }
             )
-            raw = self._sb_fetch_all(f"pwhl_pbp?{q}")
+            raw = itertools.chain.from_iterable(
+                self._sb_iter_pages(f"pwhl_pbp?{q}")
+            )
             parsed: list[dict[str, Any]] = []
             for r in raw:
                 per = str(r.get("period") or "").strip().upper()
@@ -697,14 +777,9 @@ def api_line_tool_data():
     team_shift_keys = {(s["game_id"], s["shift_index"]) for s in shift_rows if s["game_id"] in game_ids}
     team_dur = sum(s["duration"] for s in shift_rows if s["game_id"] in game_ids)
 
-    # League baseline across all teams for this season/state/strength
-    all_team_shifts = lt_store.get_all_shifts_for_season(season)
-    league_shift_keys: set[tuple[int, int]] = set()
-    league_dur = 0.0
-    for tc_shifts in all_team_shifts.values():
-        for s in _filter_shifts(tc_shifts, ss, strength):
-            league_shift_keys.add((s["game_id"], s["shift_index"]))
-            league_dur += s["duration"]
+    # League baseline across all teams for this season/state/strength.
+    # Compact packed-key index instead of every team's full shift rows.
+    league_shift_keys, league_dur = lt_store.get_league_shift_index(season, ss, strength)
 
     oi = _blank_onice()
     oz_counts: dict[str, int] = defaultdict(int)
@@ -724,7 +799,7 @@ def api_line_tool_data():
         et = ev["event_team"]
         opp = ev["opponent"]
 
-        if key in league_shift_keys and bid.startswith("O"):
+        if lt_store.shift_key(key[0], key[1]) in league_shift_keys and bid.startswith("O"):
             _zone_detail_add(league_zone_detail, bid, ev)
 
         if key in team_shift_keys and bid.startswith("O"):
@@ -1161,11 +1236,13 @@ def api_line_tool_lines():
 
     combos: list[dict[str, Any]] = []
     if scope == "league":
-        all_shifts = lt_store.get_all_shifts_for_season(season)
-        for tc, rows in all_shifts.items():
+        # One team at a time: parsing all 12 team-seasons at once cost hundreds
+        # of MB and OOM'd the 512 MB Render instance.
+        for tc, rows in lt_store.iter_season_team_shifts(season):
             f_rows = _filter_shifts(rows, ss, strength)
             if f_rows:
                 combos.extend(_compute_team_combos(tc, f_rows, pbp_rows, pmap, line_type, ss))
+            del rows, f_rows
     else:
         if not team:
             return jsonify({"combos": [], "players": {}})
