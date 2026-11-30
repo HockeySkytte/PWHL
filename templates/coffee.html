@@ -82,7 +82,8 @@
   <div class="mobile-menu-backdrop" id="mobileBackdrop" aria-hidden="true"></div>
   <nav class="mobile-menu-panel" id="mobileMenuPanel" aria-label="Menu" aria-hidden="true">
     <ul class="mobile-menu-list">
-      <li><a href="/">Schedule</a></li>
+      <li><a href="/">Home</a></li>
+      <li><a href="/schedule">Schedule</a></li>
       <li><a href="/report">Report</a></li>
       <li><a href="/skaters">Skaters</a></li>
       <li><a href="/goalies">Goalies</a></li>
@@ -152,7 +153,7 @@
         <button class="btn" type="button" onclick="startCheckout(10)" {% if not stripe_enabled %}disabled style="opacity:.55;cursor:not-allowed;"{% endif %}>$10</button>
         <button class="btn" type="button" onclick="startCheckout(20)" {% if not stripe_enabled %}disabled style="opacity:.55;cursor:not-allowed;"{% endif %}>$20</button>
         <button class="btn" type="button" onclick="startCheckout(50)" {% if not stripe_enabled %}disabled style="opacity:.55;cursor:not-allowed;"{% endif %}>$50</button>
-        <a class="btn secondary" href="/" style="text-decoration:none;display:inline-flex;align-items:center;">Back</a>
+        <a class="btn secondary" href="/schedule" style="text-decoration:none;display:inline-flex;align-items:center;">Back</a>
       </div>
 
       <div class="fineprint">

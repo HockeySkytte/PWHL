@@ -4,7 +4,6 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>PWHL Analytics</title>
-    <!-- Favicons: prefer small PNG; fallback to ICO -->
     <link rel="icon" type="image/png" sizes="32x32" href="/favicon.png?v=2">
     <link rel="icon" href="/favicon.ico?v=2">
     <link rel="apple-touch-icon" sizes="180x180" href="{{ url_for('static', filename='PWHL_logo.png', v='2') }}">
@@ -35,7 +34,7 @@
       gtag('js', new Date());
       gtag('config', 'G-LQY14MGCDV');
     </script>
-    
+
     <style>
         /* ===================== Schedule page (Aurora) ===================== */
         .container { display: flex; height: calc(100vh - 62px); }
@@ -55,7 +54,37 @@
 
         .tab-content { flex: 1; padding: 1.25rem 1.5rem; overflow-y: auto; }
 
-        .stats-grid {
+        .panel-link-title {
+            font-size: 0.95rem;
+            font-weight: 650;
+            line-height: 1.2;
+        }
+
+        .panel-link-meta {
+            color: #b8b0d6;
+            font-size: 0.72rem;
+            margin-top: 0.12rem;
+            line-height: 1.25;
+        }
+
+        .hero-copy {
+            margin-bottom: 1.5rem;
+            max-width: 900px;
+        }
+
+        .hero-copy h2 {
+            font-size: clamp(2rem, 3vw, 2.85rem);
+            line-height: 1.02;
+            margin-bottom: 0.85rem;
+        }
+
+        .hero-copy p {
+            color: #d9d1ef;
+            font-size: 1.1rem;
+            line-height: 1.75;
+        }
+
+        .columns {
             display: grid;
             grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
             gap: 0.9rem;
@@ -206,7 +235,6 @@
         @media (max-width: 1100px) and (hover: none) and (pointer: coarse) {
             .container { flex-direction: column; height: auto; }
             .header { padding: 0.75rem 1rem; }
-            .header-actions .btn { display: none; }
             .mobile-actions { display: inline-flex; }
 
             .content { padding: 0; }
@@ -223,13 +251,11 @@
 
             /* Hide desktop tabs; use the mobile menu instead */
             .tabs { display: none; }
-
-            /* Collapsible slicers (left sidebar) */
-            .sidebar { display: none; width: 100%; height: auto; max-height: none; }
+            .sidebar { display: none; width: 100%; border-right: none; border-bottom: 1px solid var(--pwhl-border); }
             body.mobile-slicers-open .sidebar { display: block; }
-
-            /* Remove KPI cards on mobile (Schedule only) */
-            .kpi-cards { display: none !important; }
+            .columns { grid-template-columns: 1fr; }
+            .hero-copy h2 { font-size: 1.9rem; }
+            .hero-copy p { font-size: 0.98rem; line-height: 1.65; }
         }
     </style>
 </head>
@@ -240,9 +266,6 @@
             <span>PWHL Analytics</span>
         </h1>
         <div class="header-actions">
-            <button class="btn btn-secondary" onclick="exportCSV()">Export CSV</button>
-            <button class="btn" onclick="refreshData()">Refresh</button>
-
             <div class="mobile-actions" aria-label="Mobile controls">
                 <button class="mobile-icon-btn" id="mobileMenuBtn" type="button" aria-label="Menu" aria-expanded="false">
                     <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -251,7 +274,7 @@
                         <path d="M4 18h16" />
                     </svg>
                 </button>
-                <button class="mobile-icon-btn" id="mobileSlicersBtn" type="button" aria-label="Slicers" aria-expanded="false">
+                <button class="mobile-icon-btn" id="mobileSlicersBtn" type="button" aria-label="Links panel" aria-expanded="false">
                     <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                         <path d="M4 6h16" />
                         <path d="M7 12h10" />
@@ -262,11 +285,11 @@
         </div>
     </div>
 
-    <!-- Mobile menu overlay (mobile-only via CSS) -->
     <div class="mobile-menu-backdrop" id="mobileBackdrop" aria-hidden="true"></div>
     <nav class="mobile-menu-panel" id="mobileMenuPanel" aria-label="Menu" aria-hidden="true">
         <ul class="mobile-menu-list">
-            <li><a class="active" href="/">Schedule</a></li>
+            <li><a class="active" href="/">Home</a></li>
+            <li><a href="/schedule">Schedule</a></li>
             <li><a href="/report">Report</a></li>
             <li><a href="/skaters">Skaters</a></li>
             <li><a href="/goalies">Goalies</a></li>
@@ -278,7 +301,7 @@
     </nav>
 
     <div class="container">
-        <div class="sidebar">
+        <aside class="sidebar">
             <div class="filter-group">
                 <label class="filter-label">Season</label>
                 <select class="filter-select" id="seasonFilter" onchange="applyFilters({preferCache: true})">
@@ -291,45 +314,31 @@
             </div>
 
             <div class="filter-group">
-                <label class="filter-label">Season State</label>
-                <select class="filter-select" id="seasonStateFilter" onchange="applyFilters({preferCache: true})">
-                    <option value="All">All Season States</option>
-                    <option value="Regular Season" selected>Regular Season</option>
-                    <option value="Playoffs">Playoffs</option>
-                </select>
+                <label class="filter-label">Hockey-Statistics Tools</label>
+                <div class="link-stack">
+                    <a class="panel-link" href="https://sports-tagging.netlify.app/" target="_blank" rel="noopener noreferrer">
+                        <div class="panel-link-logo"><img src="https://sports-tagging.netlify.app/hockey/puck.svg" alt="ShotPlotter logo"></div>
+                        <div>
+                            <div class="panel-link-title">ShotPlotter</div>
+                            <div class="panel-link-meta">sports-tagging.netlify.app</div>
+                        </div>
+                    </a>
+                </div>
             </div>
 
             <div class="filter-group">
-                <label class="filter-label">Date From</label>
-                <input type="date" class="filter-select" id="dateFromFilter" onchange="applyFilters({preferCache: true})">
+                <label class="filter-label">Other Links</label>
+                <div class="link-stack">
+                    <a class="panel-link" href="https://www.thepwhl.com/" target="_blank" rel="noopener noreferrer">
+                        <div class="panel-link-logo"><img src="{{ url_for('static', filename='PWHL_logo.png') }}" alt="PWHL Official logo"></div>
+                        <div>
+                            <div class="panel-link-title">PWHL Official</div>
+                            <div class="panel-link-meta">thepwhl.com</div>
+                        </div>
+                    </a>
+                </div>
             </div>
-
-            <div class="filter-group">
-                <label class="filter-label">Date To</label>
-                <input type="date" class="filter-select" id="dateToFilter" onchange="applyFilters({preferCache: true})">
-            </div>
-
-            <div class="filter-group">
-                <label class="filter-label">Team</label>
-                <select class="filter-select" id="teamFilter" onchange="applyFilters({preferCache: true})">
-                    <option value="All">All Teams</option>
-                </select>
-            </div>
-
-            <div class="filter-group">
-                <label class="filter-label">Status</label>
-                <select class="filter-select" id="statusFilter" onchange="applyFilters({preferCache: true})">
-                    <option value="All">All Statuses</option>
-                </select>
-            </div>
-
-            <div class="logo-section">
-                <a href="https://hockey-statistics.com/" target="_blank" rel="noopener noreferrer" class="logo-link">
-                    <img src="{{ url_for('static', filename='Logo.png') }}" alt="Hockey Statistics Logo">
-                </a>
-                <div class="logo-attribution">App by HockeySkytte</div>
-            </div>
-        </div>
+        </aside>
 
         <div class="main-content">
             <div class="tabs">
@@ -341,10 +350,8 @@
                         <!-- Helmet outline -->
                         <path d="M12 3c4.4 0 7.8 2.6 7.8 7.2 0 6-4.2 11-7.8 11.3C8.4 21.2 4.2 16.2 4.2 10.2 4.2 5.6 7.6 3 12 3z"/>
                         <path d="M7.2 10.4c.1-3 2.1-5 4.8-5s4.7 2 4.8 5"/>
-                        <!-- Forehead pads -->
                         <path d="M9 4.7h6"/>
                         <path d="M8.1 6.2h1.4M14.5 6.2h1.4"/>
-                        <!-- Cage -->
                         <path d="M8 11.2c1.2 1 2.7 1.6 4 1.6s2.8-.6 4-1.6"/>
                         <path d="M8.2 13.1h7.6"/>
                         <path d="M9.1 15h5.8"/>
@@ -361,120 +368,74 @@
             </div>
 
             <div class="tab-content">
-                <div class="stats-grid kpi-cards">
-                    <div class="stat-card">
-                        <div class="stat-value" id="totalGames">-</div>
-                        <div class="stat-label">Total Games</div>
-                    </div>
-                    <div class="stat-card">
-                        <div class="stat-value" id="completedGames">-</div>
-                        <div class="stat-label">Completed</div>
-                    </div>
-                    <div class="stat-card">
-                        <div class="stat-value" id="pendingGames">-</div>
-                        <div class="stat-label">Pending</div>
-                    </div>
-                    <div class="stat-card">
-                        <div class="stat-value" id="avgGoals">-</div>
-                        <div class="stat-label">Avg Goals/Game</div>
-                    </div>
+                <div class="hero-copy">
+                    <h2>PWHL Analytics</h2>
+                    <p>
+                        A connected set of views for reading PWHL hockey at different levels of depth — from the full schedule and game reports to player, goalie, and team dashboards. Use this page as the landing hub, then jump directly into the section you need.
+                    </p>
                 </div>
 
-                <div class="table-container">
-                    <table class="table">
-                        <thead>
-                            <tr>
-                                <th>Date</th>
-                                <th>Season</th>
-                                <th>State</th>
-                                <th>Away Team</th>
-                                <th>Home Team</th>
-                                <th>Status</th>
-                                <th>Score</th>
-                            </tr>
-                        </thead>
-                        <tbody id="scheduleTableBody">
-                            <tr>
-                                <td colspan="7" class="loading">Loading schedule data...</td>
-                            </tr>
-                        </tbody>
-                    </table>
-                </div>
-            </div>
-        </div>
-    </div>
+                <div class="columns">
+                    <div class="column-card">
+                        <a class="feature-item" href="/schedule">
+                            <div>
+                                <div class="feature-title">Schedule</div>
+                                <div class="feature-copy">Browse every game by season, state, team, date, and status. Open any matchup directly into the full game view.</div>
+                            </div>
+                            <div class="feature-thumb"><img src="{{ url_for('static', filename='schedule_screenshot.png') }}" alt="Schedule page screenshot"></div>
+                        </a>
+                        <a class="feature-item" href="/report">
+                            <div>
+                                <div class="feature-title">Report</div>
+                                <div class="feature-copy">Shot maps, xG, team filters, on-ice combinations, and report-table breakdowns from the shared data model.</div>
+                            </div>
+                            <div class="feature-thumb"><img src="{{ url_for('static', filename='report_screenshot.png') }}" alt="Report page screenshot"></div>
+                        </a>
+                        <a class="feature-item" href="/data">
+                            <div>
+                                <div class="feature-title">Data</div>
+                                <div class="feature-copy">Filter export-ready data views and pull the underlying play-by-play slices when you need raw outputs.</div>
+                            </div>
+                            <div class="feature-thumb"><img src="{{ url_for('static', filename='data_screenshot.png') }}" alt="Data page screenshot"></div>
+                        </a>
+                    </div>
 
-    <!-- Modal for Game Details -->
-    <div id="gameModal" class="modal">
-        <div class="modal-content">
-            <div class="modal-header">
-                <h2 id="modalTitle">Game Details</h2>
-                <span class="close" onclick="closeModal()">&times;</span>
-            </div>
-            <div class="modal-body" id="modalBody">
-                <!-- Content will be dynamically loaded here -->
+                    <div class="column-card">
+                        <a class="feature-item" href="/skaters">
+                            <div>
+                                <div class="feature-title">Skaters</div>
+                                <div class="feature-copy">Player cards, shot maps, trend charts, and EA integration for individual skater analysis.</div>
+                            </div>
+                            <div class="feature-thumb"><img src="{{ url_for('static', filename='skaters_screenshot.png') }}" alt="Skaters page screenshot"></div>
+                        </a>
+                        <a class="feature-item" href="/goalies">
+                            <div>
+                                <div class="feature-title">Goalies</div>
+                                <div class="feature-copy">GSAx, xGA, save-percentage context, and goalie-specific visual breakdowns.</div>
+                            </div>
+                            <div class="feature-thumb"><img src="{{ url_for('static', filename='goalies_screenshot.png') }}" alt="Goalies page screenshot"></div>
+                        </a>
+                        <a class="feature-item" href="/teams">
+                            <div>
+                                <div class="feature-title">Teams</div>
+                                <div class="feature-copy">Team-level dashboards across standings, shooting, play-driving, and roster-level performance splits.</div>
+                            </div>
+                            <div class="feature-thumb"><img src="{{ url_for('static', filename='teams_screenshot.png') }}" alt="Teams page screenshot"></div>
+                        </a>
+                        <a class="feature-item" href="/coffee">
+                            <div>
+                                <div class="feature-title">Support The Site</div>
+                                <div class="feature-copy">Open the donation page if you want to support hosting and continued iteration on the analytics stack.</div>
+                            </div>
+                            <div class="feature-thumb"><img src="{{ url_for('static', filename='donation_screenshot.png') }}" alt="Donation page screenshot"></div>
+                        </a>
+                    </div>
+                </div>
             </div>
         </div>
     </div>
 
     <script>
-        let currentData = [];
-        let allFilters = {};
-
-        // Simple in-memory cache for schedule responses, keyed by request URL
-        const scheduleCache = {};
-        const CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
-
-        // Helpers: filter state persistence
-        function getFilterStateFromUI() {
-            return {
-                seasonYear: document.getElementById('seasonFilter').value,
-                seasonState: document.getElementById('seasonStateFilter').value,
-                team: document.getElementById('teamFilter').value,
-                status: document.getElementById('statusFilter').value,
-                dateFrom: document.getElementById('dateFromFilter').value,
-                dateTo: document.getElementById('dateToFilter').value,
-            };
-        }
-
-        function saveFilterState(state) {
-            try {
-                localStorage.setItem('pwhl_filters', JSON.stringify(state));
-            } catch (e) {
-                console.warn('Unable to save filters to localStorage:', e);
-            }
-        }
-
-        function loadFilterState() {
-            try {
-                const raw = localStorage.getItem('pwhl_filters');
-                if (!raw) return null;
-                return JSON.parse(raw);
-            } catch (e) {
-                console.warn('Unable to load filters from localStorage:', e);
-                return null;
-            }
-        }
-
-        function restoreFiltersToUI(state) {
-            if (!state) return;
-            const seasonEl = document.getElementById('seasonFilter');
-            const seasonStateEl = document.getElementById('seasonStateFilter');
-            const teamEl = document.getElementById('teamFilter');
-            const statusEl = document.getElementById('statusFilter');
-            const dateFromEl = document.getElementById('dateFromFilter');
-            const dateToEl = document.getElementById('dateToFilter');
-
-            if (state.seasonYear) seasonEl.value = state.seasonYear;
-            if (state.seasonState) seasonStateEl.value = state.seasonState;
-            if (state.dateFrom) dateFromEl.value = state.dateFrom;
-            if (state.dateTo) dateToEl.value = state.dateTo;
-            // Team and status options are populated after fetching; set now if "All" or leave for later
-            if (state.team && state.team !== 'All') teamEl.value = state.team;
-            if (state.status && state.status !== 'All') statusEl.value = state.status;
-        }
-
-        // Mobile: menu + slicers toggles (mobile-only via CSS)
         (function setupMobileToggles(){
             const menuBtn = document.getElementById('mobileMenuBtn');
             const slicersBtn = document.getElementById('mobileSlicersBtn');
@@ -488,16 +449,17 @@
                 if(menuPanel) menuPanel.setAttribute('aria-hidden', open ? 'false' : 'true');
                 if(backdrop) backdrop.setAttribute('aria-hidden', open ? 'false' : 'true');
             }
+
             function setSlicersOpen(open){
                 document.body.classList.toggle('mobile-slicers-open', open);
                 if(slicersBtn) slicersBtn.classList.toggle('active', open);
                 if(slicersBtn) slicersBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
             }
-            function closeAll(){ setMenuOpen(false); setSlicersOpen(false); }
 
-            // Hide slicers button if there is no sidebar
-            const hasSidebar = !!document.querySelector('.sidebar');
-            if(slicersBtn && !hasSidebar) slicersBtn.style.display = 'none';
+            function closeAll(){
+                setMenuOpen(false);
+                setSlicersOpen(false);
+            }
 
             if(menuBtn){
                 menuBtn.addEventListener('click', ()=>{
@@ -506,6 +468,7 @@
                     setMenuOpen(next);
                 });
             }
+
             if(slicersBtn){
                 slicersBtn.addEventListener('click', ()=>{
                     const next = !document.body.classList.contains('mobile-slicers-open');
@@ -513,10 +476,14 @@
                     setSlicersOpen(next);
                 });
             }
+
             if(backdrop){
                 backdrop.addEventListener('click', closeAll);
             }
-            document.addEventListener('keydown', (e)=>{ if(e.key === 'Escape') closeAll(); });
+
+            document.addEventListener('keydown', (e)=>{
+                if(e.key === 'Escape') closeAll();
+            });
         })();
 
         // Initialize the app
