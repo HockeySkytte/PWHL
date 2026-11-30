@@ -95,6 +95,9 @@ def _load_supabase_creds() -> tuple[str, str]:
         os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "").strip()
         or os.environ.get("SUPABASE_SERVICE_KEY", "").strip()
         or os.environ.get("SUPABASE_ANON_KEY", "").strip()
+        # Deployed services (Render) and the rest of the app use the plain
+        # SUPABASE_KEY name documented in .env.example/README.
+        or os.environ.get("SUPABASE_KEY", "").strip()
     )
     if url and key:
         return url, key
@@ -106,10 +109,10 @@ def _load_supabase_creds() -> tuple[str, str]:
         except Exception:
             continue
         m_url = re.search(r'SUPABASE_URL\s*=\s*"?([^"\s]+)', txt)
-        m_key = re.search(r'SUPABASE_(?:SERVICE_ROLE_KEY|SERVICE_KEY|ANON_KEY)\s*=\s*"?([^"\s]+)', txt)
+        m_key = re.search(r'SUPABASE_(?:SERVICE_ROLE_KEY|SERVICE_KEY|ANON_KEY|KEY)\s*=\s*"?([^"\s]+)', txt)
         if m_url and m_key:
             return m_url.group(1).rstrip("/"), m_key.group(1)
-    raise RuntimeError("Supabase credentials not configured (SUPABASE_URL + SUPABASE_SERVICE_KEY)")
+    raise RuntimeError("Supabase credentials not configured (set SUPABASE_URL + SUPABASE_KEY)")
 
 
 def _load_teams() -> list[dict[str, str]]:
