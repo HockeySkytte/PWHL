@@ -359,55 +359,61 @@ class PWHLDataAPI:
         return "Unknown"
     
     def load_team_data(self):
-        """Load team data from Supabase pwhl_teams table."""
+        """Load team identity data from the Supabase `pwhl_teams` table.
+
+        pwhl_teams is the authoritative source for team id, name, nickname,
+        team_code, logo and color. Nothing is read from CSV files.
+        """
         teams = {}
         city_to_full_name = {}
-        
+
         try:
-            with open(csv_path, 'r', encoding='utf-8') as file:
-                reader = csv.DictReader(file)
-                for row in reader:
-                    if not row or 'name' not in row:
-                        continue
-                    
-                    team_data = {
-                        'id': row.get('id', ''),
-                        'name': row.get('name', ''),
-                        'nickname': row.get('nickname', ''),
-                        'team_code': row.get('team_code', ''),
-                        'logo': row.get('logo', ''),
-                        'color': row.get('color', '')
-                    }
-                    
-                    # Use full team name as key for easy lookup
-                    teams[row['name']] = team_data
-                    
-                    # Create city to full name mapping
-                    # Handle special multi-word city names and Montreal variations
-                    if row['name'].startswith('New York'):
-                        city_name = 'New York'
-                    elif row['name'].startswith('San Jose'):
-                        city_name = 'San Jose'
-                    elif row['name'].startswith('Montréal'):
-                        # Handle both Montreal and Montréal variations
-                        city_to_full_name['Montreal'] = row['name']
-                        city_to_full_name['Montréal'] = row['name']
-                        city_name = 'Montréal'
-                    else:
-                        # Extract city (first or second word for 'PWHL City' style names)
-                        parts = row['name'].split(' ')
-                        if parts[0] == 'PWHL' and len(parts) > 1:
-                            city_name = parts[1]  # e.g., 'Seattle' from 'PWHL Seattle'
-                        else:
-                            city_name = parts[0]
-                    city_to_full_name[city_name] = row['name']
-                    city_to_full_name[row['name']] = row['name']
-                    
-            print(f"Loaded {len(teams)} teams from Supabase: {list(teams.keys())}")
-            print(f"City mapping: {city_to_full_name}")
+            from supabase_utils import fetch_teams
+
+            rows = fetch_teams()
         except Exception as e:
-            print(f"Error loading team data: {e}")
-            
+            print(f"Error loading team data from Supabase pwhl_teams: {e}")
+            rows = []
+
+        for row in rows:
+            name = (row.get('name') or '').strip()
+            if not name:
+                continue
+
+            teams[name] = {
+                'id': str(row.get('id') or ''),
+                'name': name,
+                'nickname': row.get('nickname') or '',
+                'team_code': row.get('team_code') or '',
+                'logo': row.get('logo') or '',
+                'color': row.get('color') or '',
+            }
+
+            # City -> full team name mapping used when parsing HockeyTech feeds.
+            if name.startswith('New York'):
+                city_name = 'New York'
+            elif name.startswith('San Jose'):
+                city_name = 'San Jose'
+            elif name.startswith('Montréal') or name.startswith('Montreal'):
+                # Handle both Montreal and Montréal variations
+                city_to_full_name['Montreal'] = name
+                city_to_full_name['Montréal'] = name
+                city_name = 'Montréal'
+            else:
+                # Extract city (first or second word for 'PWHL City' style names)
+                parts = name.split(' ')
+                if parts[0] == 'PWHL' and len(parts) > 1:
+                    city_name = parts[1]  # e.g., 'Seattle' from 'PWHL Seattle'
+                else:
+                    city_name = parts[0]
+            city_to_full_name[city_name] = name
+            city_to_full_name[name] = name
+
+        if teams:
+            print(f"Loaded {len(teams)} teams from Supabase pwhl_teams: {list(teams.keys())}")
+        else:
+            print("Warning: pwhl_teams returned no rows; team names, ids and logos will be missing")
+
         self.city_to_full_name = city_to_full_name
         return teams
     
