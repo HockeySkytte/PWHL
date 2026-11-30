@@ -6,6 +6,10 @@
     return Math.max(a, Math.min(b, n));
   }
 
+  // Minimum fill width (percent of the track) for percentile bars. A 0th
+  // percentile has to stay visible as a very short, very red bar.
+  const MIN_BAR_PCT = 4;
+
   function mixRgb(a, b, t) {
     const tt = clamp(Number(t) || 0, 0, 1);
     return {
@@ -66,7 +70,9 @@
   function renderMetricHtml(m) {
     const pct = Number(m?.pct);
     const hasPct = m?.pct !== null && m?.pct !== undefined && Number.isFinite(pct);
-    const width = hasPct ? clamp(pct, 0, 100).toFixed(1) : '0.0';
+    // Keep the worst percentile visible: a 0th-percentile bar would otherwise
+    // render at 0% width and disappear into the track.
+    const width = hasPct ? Math.max(MIN_BAR_PCT, clamp(pct, 0, 100)).toFixed(1) : '0.0';
     const color = hasPct ? pctToColor(pct) : 'rgba(255,255,255,0.22)';
     const barTitle = hasPct ? `${Math.round(pct)}th percentile` : '';
     return (
@@ -376,7 +382,7 @@
             ctx.lineWidth = 1;
             ctx.stroke();
 
-            if (hasPct && pct > 0) {
+            if (hasPct) {
               const fw = Math.max(8, (colW * clamp(pct, 0, 100)) / 100);
               roundRectPath(ctx, cx, by, fw, bh, 5.5);
               ctx.fillStyle = barColor;
