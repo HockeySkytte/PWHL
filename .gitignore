@@ -22,6 +22,7 @@ pip-wheel-metadata/
 !flask_app.py
 !game_page_api.py
 !data_hub_api.py
+!cache_gate.py
 !player_pages_api.py
 !line_tool_api.py
 !scraper.py
