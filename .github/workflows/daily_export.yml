@@ -2,9 +2,26 @@ name: Daily PWHL export (previous night)
 
 on:
   workflow_dispatch:
+    inputs:
+      start_date:
+        description: "Optional start date (YYYY-MM-DD). Defaults to 2 days ago (Europe/Copenhagen)."
+        required: false
+        default: ""
+      end_date:
+        description: "Optional end date (YYYY-MM-DD). Defaults to today (Europe/Copenhagen)."
+        required: false
+        default: ""
+      season:
+        description: "Optional season filter (e.g. 2026/2027)."
+        required: false
+        default: ""
+      game_id:
+        description: "Optional single game ID to export (overrides date filters)."
+        required: false
+        default: ""
   schedule:
-    # Runs hourly; we gate execution to ~12:xx Europe/Copenhagen (handles DST)
-    - cron: "7 * * * *"
+    # Runs at 10:07 and 11:07 UTC; gated to 12:xx Europe/Copenhagen (handles CET/CEST DST)
+    - cron: "7 10,11 * * *"
 
 permissions:
   contents: read
@@ -18,20 +35,6 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-          cache: "pip"
-
-      - name: Install deps
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
-
       - name: Gate to noon Denmark time
         id: gate
         shell: bash
@@ -51,30 +54,56 @@ jobs:
           fi
           echo "run_export=true" >> "$GITHUB_OUTPUT"
 
-      - name: Export games from previous night
+      - name: Checkout
+        if: steps.gate.outputs.run_export == 'true'
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        if: steps.gate.outputs.run_export == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install deps
+        if: steps.gate.outputs.run_export == 'true'
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Export completed games to Supabase
         if: steps.gate.outputs.run_export == 'true'
         env:
-          # Prefer repository secret; fall back to repository variable.
-          PWHL_BASE_URL_SECRET: ${{ secrets.PWHL_BASE_URL }}
-          PWHL_BASE_URL_VAR: ${{ vars.PWHL_BASE_URL }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
+          INPUT_START_DATE: ${{ inputs.start_date }}
+          INPUT_END_DATE: ${{ inputs.end_date }}
+          INPUT_SEASON: ${{ inputs.season }}
+          INPUT_GAME_ID: ${{ inputs.game_id }}
         shell: bash
         run: |
           set -euo pipefail
-          PWHL_BASE_URL="${PWHL_BASE_URL_SECRET:-${PWHL_BASE_URL_VAR:-}}"
-          export PWHL_BASE_URL
-
-          if [ -z "${PWHL_BASE_URL:-}" ]; then
-            echo "PWHL_BASE_URL is not set. Add it as a GitHub Secret (recommended) or Repo Variable."
+          if [ -z "${SUPABASE_URL:-}" ] || [ -z "${SUPABASE_KEY:-}" ]; then
+            echo "SUPABASE_URL and SUPABASE_KEY secrets must be set."
             exit 1
           fi
 
-          TODAY=$(TZ=Europe/Copenhagen date +%F)
-          YESTERDAY=$(TZ=Europe/Copenhagen date -d 'yesterday' +%F)
-          echo "Exporting date range: $YESTERDAY -> $TODAY (Europe/Copenhagen)"
+          ARGS=(--direct --no-csv --final-only)
+          if [ -n "${INPUT_GAME_ID:-}" ]; then
+            echo "Exporting single game: $INPUT_GAME_ID"
+            ARGS=(--direct --no-csv --game-id "$INPUT_GAME_ID")
+          else
+            TODAY=$(TZ=Europe/Copenhagen date +%F)
+            START="${INPUT_START_DATE:-$(TZ=Europe/Copenhagen date -d '2 days ago' +%F)}"
+            END="${INPUT_END_DATE:-$TODAY}"
+            echo "Exporting Final games in date range: $START -> $END (Europe/Copenhagen)"
+            ARGS+=(--start-date "$START" --end-date "$END")
+            if [ -n "${INPUT_SEASON:-}" ]; then
+              ARGS+=(--season "$INPUT_SEASON")
+            fi
+          fi
 
-          python scripts/export_all_csvs.py --no-csv --start-date "$YESTERDAY" --end-date "$TODAY"
+          python scripts/export_all_csvs.py "${ARGS[@]}"
 
       - name: Verify no file changes
         if: steps.gate.outputs.run_export == 'true'

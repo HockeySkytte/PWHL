@@ -28,8 +28,19 @@ def get_supabase_client():
     if _client is not None:
         return _client
 
-    url = os.environ.get("SUPABASE_URL")
-    key = os.environ.get("SUPABASE_KEY")
+    url = (os.environ.get("SUPABASE_URL") or "").strip().rstrip("/")
+    key = (
+        (os.environ.get("SUPABASE_KEY") or "").strip()
+        or (os.environ.get("SUPABASE_SERVICE_ROLE_KEY") or "").strip()
+        or (os.environ.get("SUPABASE_SERVICE_KEY") or "").strip()
+        or (os.environ.get("SUPABASE_ANON_KEY") or "").strip()
+    )
+    if not url or not key or "your-" in url or "your-" in key:
+        try:
+            from line_tool_api import _load_supabase_creds
+            url, key = _load_supabase_creds()
+        except Exception:
+            pass
     if not url or not key or "your-" in url or "your-" in key:
         raise RuntimeError(
             "SUPABASE_URL and SUPABASE_KEY must be set in the environment "

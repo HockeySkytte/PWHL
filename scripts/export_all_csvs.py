@@ -85,14 +85,22 @@ def fetch_json(url: str) -> Any:
     return r.json()
 
 
-def _direct_data_api():
-    """Fallback path: call the upstream PWHL/HockeyTech feed directly.
+_DIRECT_API_SINGLETON = None
 
-    We reuse the project’s `PWHLDataAPI` implementation to avoid duplicating parsing logic.
-    """
-    # Import lazily so normal use (with BASE_URL) stays lightweight.
-    from flask_app import PWHLDataAPI  # type: ignore
-    return PWHLDataAPI()
+
+def _direct_data_api():
+    """Call the upstream PWHL/HockeyTech feed directly (cached singleton)."""
+    global _DIRECT_API_SINGLETON
+    if _DIRECT_API_SINGLETON is None:
+        from flask_app import PWHLDataAPI  # type: ignore
+        _DIRECT_API_SINGLETON = PWHLDataAPI()
+    return _DIRECT_API_SINGLETON
+
+
+def _is_final_game(game: Dict[str, Any]) -> bool:
+    """Return True if the schedule entry represents a completed (Final) game."""
+    status = str(game.get("status") or "").strip().lower()
+    return "final" in status
 
 
 def list_all_games_direct() -> List[Dict[str, Any]]:
@@ -363,28 +371,29 @@ def convert_y(y: Any) -> str:
     return f"{((yf - 150) / 150 * 42.5):.1f}"
 
 
-def fetch_summary_and_pbp(game_id: str) -> Tuple[Dict[str, Any] | None, List[Dict[str, Any]] | None]:
-    """Fetch summary and pbp JSON from server endpoints."""
+def fetch_summary_and_pbp(game_id: str, direct: bool = False) -> Tuple[Dict[str, Any] | None, List[Dict[str, Any]] | None]:
+    """Fetch summary and pbp JSON from server endpoints or directly from HockeyTech."""
     summary = None
     pbp = None
-    try:
-        r1 = requests.get(f"{BASE_URL}/api/game/summary/{game_id}", timeout=60)
-        if r1.ok:
-            summary = r1.json()
-    except Exception:
-        pass
-    try:
-        r2 = requests.get(f"{BASE_URL}/api/game/playbyplay/{game_id}", timeout=60)
-        if r2.ok:
-            data = r2.json()
-            if isinstance(data, dict):
-                pbp = data.get('events') or data.get('pbp') or []
-            elif isinstance(data, list):
-                pbp = data
-    except Exception:
-        pass
+    if not direct and BASE_URL:
+        try:
+            r1 = requests.get(f"{BASE_URL}/api/game/summary/{game_id}", timeout=60)
+            if r1.ok:
+                summary = r1.json()
+        except Exception:
+            pass
+        try:
+            r2 = requests.get(f"{BASE_URL}/api/game/playbyplay/{game_id}", timeout=60)
+            if r2.ok:
+                data = r2.json()
+                if isinstance(data, dict):
+                    pbp = data.get('events') or data.get('pbp') or []
+                elif isinstance(data, list):
+                    pbp = data
+        except Exception:
+            pass
 
-    # Fallback: if the local server isn't available, call upstream directly.
+    # Direct upstream path (default in --direct mode or when BASE_URL is unreachable).
     if summary is None or pbp is None:
         try:
             api = _direct_data_api()
@@ -396,8 +405,8 @@ def fetch_summary_and_pbp(game_id: str) -> Tuple[Dict[str, Any] | None, List[Dic
                     pbp = pbp_raw.get('events') or pbp_raw.get('pbp') or []
                 elif isinstance(pbp_raw, list):
                     pbp = pbp_raw
-        except Exception:
-            pass
+        except Exception as exc:
+            print(f" [fetch err: {exc}]", end="")
     return summary, pbp
 
 
@@ -406,7 +415,9 @@ def main():
     parser.add_argument('--game-id', type=str, help='Export a single game id (e.g., 105). If omitted, exports all games.')
     parser.add_argument('--start-date', type=str, help='Start date for filtering games (YYYY-MM-DD format, e.g., 2025-11-01)')
     parser.add_argument('--end-date', type=str, help='End date for filtering games (YYYY-MM-DD format, e.g., 2025-11-30)')
-    parser.add_argument('--season', type=str, help='Filter by season (e.g., 2025/2026)')
+    parser.add_argument('--season', type=str, help='Filter by season (e.g., 2026/2027)')
+    parser.add_argument('--direct', action='store_true', help='Fetch schedule/summary/PBP directly from upstream HockeyTech API (skip PWHL_BASE_URL)')
+    parser.add_argument('--final-only', action='store_true', help='Only export games with a Final status (skip scheduled or in-progress games)')
     parser.add_argument('--no-supabase', action='store_true', help='Skip Supabase upserts (CSV-only mode)')
     parser.add_argument('--no-csv', action='store_true', default=True, help='Skip writing CSV files (default; Supabase-only mode)')
     parser.add_argument('--csv', action='store_true', help='Also write CSV files to disk (overrides --no-csv default)')
@@ -414,14 +425,15 @@ def main():
 
     # --csv explicitly enables CSV output, overriding the --no-csv default
     write_csv = args.csv or not args.no_csv
+    use_direct = args.direct or not os.environ.get("PWHL_BASE_URL", "").strip()
 
     # Determine whether to upsert to Supabase
-    use_supabase = _HAS_SUPABASE and not args.no_supabase and os.environ.get("SUPABASE_URL")
+    use_supabase = _HAS_SUPABASE and not args.no_supabase
     if use_supabase:
         assert get_supabase_client is not None and upsert_teams is not None
         try:
             get_supabase_client()
-            print("Supabase connection OK — will upsert alongside CSV writes.")
+            print("Supabase connection OK — will upsert games to Supabase.")
             # Upsert teams once at startup (only if Teams.csv still exists on disk)
             if os.path.exists(TEAMS_CSV):
                 upsert_teams(TEAMS_CSV)
@@ -429,56 +441,58 @@ def main():
             else:
                 print("  Teams.csv not found — skipping team upsert (already in Supabase).")
         except Exception as exc:
+            if not write_csv:
+                raise SystemExit(f"Supabase init failed in Supabase-only mode: {exc}")
             print(f"⚠ Supabase init failed ({exc}); falling back to CSV-only mode.")
             use_supabase = False
 
     if args.game_id:
-        # Fetch that single game by scanning schedule
-        print(f"Fetching game {args.game_id} from {BASE_URL}…")
-        games = list_all_games(BASE_URL)
-        if not games:
-            print(f"Local API not reachable at {BASE_URL}; fetching schedule directly from PWHL feed…")
+        if use_direct:
+            print(f"Fetching game {args.game_id} directly from PWHL feed…")
             games = list_all_games_direct()
+        else:
+            print(f"Fetching game {args.game_id} from {BASE_URL}…")
+            games = list_all_games(BASE_URL)
+            if not games:
+                print(f"Local API not reachable at {BASE_URL}; fetching schedule directly from PWHL feed…")
+                games = list_all_games_direct()
         game = next((g for g in games if str(g.get('game_id')) == str(args.game_id)), None)
         if not game:
             raise SystemExit(f"Game {args.game_id} not found in schedule.")
         games_to_process = [game]
     else:
-        print(f"Fetching all games from {BASE_URL}…")
-        games_to_process = list_all_games(BASE_URL)
-        if not games_to_process:
-            print(f"Local API not reachable at {BASE_URL}; fetching schedule directly from PWHL feed…")
+        if use_direct:
+            print("Fetching all games directly from PWHL feed…")
             games_to_process = list_all_games_direct()
-        
+        else:
+            print(f"Fetching all games from {BASE_URL}…")
+            games_to_process = list_all_games(BASE_URL)
+            if not games_to_process:
+                print(f"Local API not reachable at {BASE_URL}; fetching schedule directly from PWHL feed…")
+                games_to_process = list_all_games_direct()
+
         # Apply filters
         if args.season:
             print(f"Filtering by season: {args.season}")
             games_to_process = [g for g in games_to_process if g.get('season_year') == args.season]
-        
+
         if args.start_date or args.end_date:
-            # Filter by date
             filtered_games = []
             for g in games_to_process:
-                # Prefer server-provided ISO date if available (full_date/date_parsed).
-                # Fall back to computing from the human-readable label + season_year.
                 iso_date = g.get('full_date') or g.get('date_parsed') or g.get('game_date') or ''
                 date_label = g.get('date') or g.get('date_label') or ''
                 if iso_date or date_label:
-                    # Normalize to YYYY-MM-DD if needed
                     date_str = normalize_game_date(
                         date_label,
                         g.get('season_year', ''),
                         iso_date
                     )
-                    
-                    # Check date range
                     if args.start_date and date_str < args.start_date:
                         continue
                     if args.end_date and date_str > args.end_date:
                         continue
-                    
                 filtered_games.append(g)
-            
+
             games_to_process = filtered_games
             if args.start_date and args.end_date:
                 print(f"Filtering games between {args.start_date} and {args.end_date}")
@@ -486,21 +500,26 @@ def main():
                 print(f"Filtering games from {args.start_date} onward")
             elif args.end_date:
                 print(f"Filtering games up to {args.end_date}")
-        
+
+        if args.final_only:
+            before_cnt = len(games_to_process)
+            games_to_process = [g for g in games_to_process if _is_final_game(g)]
+            print(f"Filtering to Final games only: {len(games_to_process)}/{before_cnt}")
+
         print(f"Found {len(games_to_process)} games")
 
+    errors: List[str] = []
     for i, game in enumerate(games_to_process, start=1):
         gid = game.get('game_id')
         if not gid:
             continue
         gid_str = str(gid)
         tag = f"[{i}/{len(games_to_process)}] " if not args.game_id else ""
-        print(f"{tag}Game {gid_str}…", end='', flush=True)
+        print(f"{tag}Game {gid_str} ({game.get('full_date', '')} {game.get('away_team', '')} @ {game.get('home_team', '')})…", end='', flush=True)
 
         lineups_path = os.path.join(OUT_LINEUPS, f"{gid_str}_teams.csv")
         pbp_path = os.path.join(OUT_PBP, f"{gid_str}_shots.csv")
-        summary, pbp = fetch_summary_and_pbp(gid_str)
-        # Infer missing numeric team ids before generation (needed for strength orientation & team mapping)
+        summary, pbp = fetch_summary_and_pbp(gid_str, direct=use_direct)
         infer_missing_team_ids(game, pbp)
         teams_meta = build_teams_meta()
 
@@ -515,8 +534,9 @@ def main():
                     with open(lineups_path, 'w', encoding='utf-8', newline='') as f:
                         f.write(lineups_csv_text)
                     wrote_any = True
-            except Exception:
-                pass
+            except Exception as exc:
+                print(f" [lineups err: {exc}]", end="")
+                errors.append(f"Game {gid_str} lineups: {exc}")
         if pbp:
             try:
                 pbp_csv_text = generate_pbp_csv(game, pbp, summary, teams_meta)
@@ -524,10 +544,10 @@ def main():
                     with open(pbp_path, 'w', encoding='utf-8', newline='') as f:
                         f.write(pbp_csv_text)
                     wrote_any = True
-            except Exception:
-                pass
+            except Exception as exc:
+                print(f" [pbp err: {exc}]", end="")
+                errors.append(f"Game {gid_str} pbp: {exc}")
 
-        # Upsert to Supabase (non-fatal; failures don't block CSV output)
         if use_supabase and (lineups_csv_text or pbp_csv_text):
             assert upsert_game is not None
             try:
@@ -537,9 +557,16 @@ def main():
                 wrote_any = True
             except Exception as exc:
                 print(f" [SB err: {exc}]", end="")
+                errors.append(f"Game {gid_str} supabase: {exc}")
 
         print(" done" if wrote_any else " no data")
         time.sleep(0.02)
+
+    if errors:
+        print(f"\nEncountered {len(errors)} error(s):")
+        for e in errors:
+            print(f"  - {e}")
+        raise SystemExit(1)
 
 
 if __name__ == '__main__':
