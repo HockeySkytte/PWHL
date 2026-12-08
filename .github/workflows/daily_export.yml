@@ -105,6 +105,32 @@ jobs:
 
           python scripts/export_all_csvs.py "${ARGS[@]}"
 
+      - name: Sync official shifts & on-ice PBP players to Supabase
+        if: steps.gate.outputs.run_export == 'true'
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
+          INPUT_START_DATE: ${{ inputs.start_date }}
+          INPUT_END_DATE: ${{ inputs.end_date }}
+          INPUT_SEASON: ${{ inputs.season }}
+          INPUT_GAME_ID: ${{ inputs.game_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          SHIFT_ARGS=(--sync)
+          if [ -n "${INPUT_GAME_ID:-}" ]; then
+            SHIFT_ARGS+=(--game-id "$INPUT_GAME_ID")
+          else
+            TODAY=$(TZ=Europe/Copenhagen date +%F)
+            START="${INPUT_START_DATE:-$(TZ=Europe/Copenhagen date -d '2 days ago' +%F)}"
+            END="${INPUT_END_DATE:-$TODAY}"
+            SHIFT_ARGS+=(--start-date "$START" --end-date "$END")
+            if [ -n "${INPUT_SEASON:-}" ]; then
+              SHIFT_ARGS+=(--season "$INPUT_SEASON")
+            fi
+          fi
+          python scripts/sync_daily_official_shifts.py "${SHIFT_ARGS[@]}"
+
       - name: Verify no file changes
         if: steps.gate.outputs.run_export == 'true'
         shell: bash
