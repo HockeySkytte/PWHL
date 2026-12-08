@@ -3,6 +3,7 @@ import os
 import csv
 import sys
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Dict, List, Any, Optional, Tuple
 from datetime import datetime
@@ -169,6 +170,8 @@ class ReportDataStore:
     def __init__(self):
         self._load_lock = threading.Lock()
         self.loaded = False
+        self._loaded_ts: float = 0.0
+        self._ttl_s: float = 1800.0
         self.rows: List[Dict[str, Any]] = []   # Raw normalized attempts/events subset
         self.game_team_stats: Dict[Tuple[str,str], Dict[str, float]] = {}  # (game_id, team) -> metrics
         self.game_meta: Dict[str, Dict[str, Any]] = {}  # game_id -> {date, season, state}
@@ -179,6 +182,7 @@ class ReportDataStore:
         self._lineup_detail: Dict[Tuple[str,str], Dict[str,str]] = {}
         self._data_source: str = "supabase"
         self._all_lineups_loaded = False
+        self._lineups_loaded_ts: float = 0.0
         self._lineups_lock = threading.Lock()
 
     def load_all_lineups(self):
@@ -188,10 +192,10 @@ class ReportDataStore:
         `_load_lineups_for_game` for each, i.e. hundreds of sequential
         round-trips on a cold request (measured ~1 minute).
         """
-        if self._all_lineups_loaded:
+        if self._all_lineups_loaded and (time.time() - self._lineups_loaded_ts) < self._ttl_s:
             return
         with self._lineups_lock:
-            if self._all_lineups_loaded:
+            if self._all_lineups_loaded and (time.time() - self._lineups_loaded_ts) < self._ttl_s:
                 return
             try:
                 rows = _rest_fetch_all("pwhl_lineups", _LINEUP_COLUMNS)
@@ -210,18 +214,19 @@ class ReportDataStore:
                 }
                 self._lineups_loaded.add(gid)
             self._all_lineups_loaded = True
+            self._lineups_loaded_ts = time.time()
 
     def _load_lineups_for_game(self, game_id: str):
         """Ensure lineups are available; the bulk load covers every game at once."""
-        if not game_id or game_id in self._lineups_loaded:
+        if not game_id or (game_id in self._lineups_loaded and (time.time() - self._lineups_loaded_ts) < self._ttl_s):
             return
         self.load_all_lineups()
 
     def load(self, force: bool = False):
-        if self.loaded and not force:
+        if self.loaded and not force and (time.time() - self._loaded_ts) < self._ttl_s:
             return
         with self._load_lock:
-            if self.loaded and not force:
+            if self.loaded and not force and (time.time() - self._loaded_ts) < self._ttl_s:
                 return
             # Serialise with the other large caches so two cold builds can't
             # double the transient allocation on the 512 MB instance.
@@ -242,6 +247,7 @@ class ReportDataStore:
         # Aggregate per game/team + orientation normalization
         self._aggregate_and_normalize()
         self.loaded = True
+        self._loaded_ts = time.time()
         gc.collect()
 
     def _process_pbp_rows(self, raw_rows: List[Dict[str, Any]]):

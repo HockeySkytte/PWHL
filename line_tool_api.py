@@ -189,6 +189,7 @@ class PWHLLineToolStore:
         # Memory caps: a team-season of shifts is ~30 MB and a season of PBP
         # ~35 MB once parsed, so keep only a handful of entries alive.
         self._players_cache = _TTLCache(ttl_s=1800.0, max_entries=1)
+        self._seasons_cache = _TTLCache(ttl_s=600.0, max_entries=1)
         self._shifts_cache = _TTLCache(ttl_s=900.0, max_entries=2)
         self._pbp_cache = _TTLCache(ttl_s=900.0, max_entries=1)
         self._league_cache = _TTLCache(ttl_s=900.0, max_entries=2)
@@ -203,6 +204,24 @@ class PWHLLineToolStore:
                 lk = threading.Lock()
                 self._load_locks[key] = lk
             return lk
+
+    def get_seasons(self) -> list[str]:
+        cached = self._seasons_cache.get("seasons")
+        if cached is not None:
+            return cached
+        fallback = ["2026/2027", "2025/2026"]
+        try:
+            seen: set[str] = set()
+            for page in self._sb_iter_pages("pwhl_tracked_games?select=season", page_size=1000):
+                for r in page:
+                    s = str(r.get("season") or "").strip()
+                    if s:
+                        seen.add(s)
+            seasons = sorted(seen, reverse=True) if seen else fallback
+        except Exception:
+            seasons = fallback
+        self._seasons_cache.set("seasons", seasons)
+        return seasons
 
     def resolve_team_code(self, team_val: str) -> str:
         if not team_val:
@@ -684,7 +703,7 @@ def api_line_tool_meta():
     return jsonify(
         {
             "teams": lt_store.teams,
-            "seasons": ["2025/2026"],
+            "seasons": lt_store.get_seasons(),
         }
     )
 
@@ -692,7 +711,8 @@ def api_line_tool_meta():
 @line_tool_bp.route("/api/line-tool/players")
 def api_line_tool_players():
     team = lt_store.resolve_team_code(request.args.get("team", ""))
-    season = request.args.get("season", "2025/2026").strip() or "2025/2026"
+    default_season = lt_store.get_seasons()[0]
+    season = request.args.get("season", default_season).strip() or default_season
     if not team:
         return jsonify({"players": []})
 
@@ -723,7 +743,8 @@ def api_line_tool_players():
 @line_tool_bp.route("/api/line-tool/data")
 def api_line_tool_data():
     team = lt_store.resolve_team_code(request.args.get("team", ""))
-    season = request.args.get("season", "2025/2026").strip() or "2025/2026"
+    default_season = lt_store.get_seasons()[0]
+    season = request.args.get("season", default_season).strip() or default_season
     if not team:
         return jsonify({"error": "team required"}), 400
 
@@ -884,7 +905,8 @@ def api_line_tool_data():
 @line_tool_bp.route("/api/line-tool/wowy")
 def api_line_tool_wowy():
     team = lt_store.resolve_team_code(request.args.get("team", ""))
-    season = request.args.get("season", "2025/2026").strip() or "2025/2026"
+    default_season = lt_store.get_seasons()[0]
+    season = request.args.get("season", default_season).strip() or default_season
     pids = _parse_pid_list(request.args.get("players", ""), max_len=5)
     if not team or not pids:
         return jsonify({"combos": [], "players": []})
@@ -1045,7 +1067,8 @@ def api_line_tool_wowy():
 def api_line_tool_versus():
     team = lt_store.resolve_team_code(request.args.get("team", ""))
     vs_team = lt_store.resolve_team_code(request.args.get("vs_team", ""))
-    season = request.args.get("season", "2025/2026").strip() or "2025/2026"
+    default_season = lt_store.get_seasons()[0]
+    season = request.args.get("season", default_season).strip() or default_season
     if not team or not vs_team:
         return jsonify({"rows": [], "vsTeam": vs_team, "vsPlayers": []})
 
@@ -1227,7 +1250,8 @@ def _compute_team_combos(
 @line_tool_bp.route("/api/line-tool/lines")
 def api_line_tool_lines():
     team = lt_store.resolve_team_code(request.args.get("team", ""))
-    season = request.args.get("season", "2025/2026").strip() or "2025/2026"
+    default_season = lt_store.get_seasons()[0]
+    season = request.args.get("season", default_season).strip() or default_season
     ss = request.args.get("seasonState", "regular").strip().lower()
     strength = request.args.get("strengthState", "5v5").strip()
     line_type = request.args.get("type", "fwd").strip().lower()

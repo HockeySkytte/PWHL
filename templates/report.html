@@ -581,7 +581,7 @@
       <div class="filter-group">
         <label class="filter-label" for="seasonSelect">Season</label>
         <select id="seasonSelect">
-          <option value="2025/2026" selected>2025/2026</option>
+          <option value="2026/2027" selected>2026/2027</option>
         </select>
       </div>
       <div class="filter-group">
@@ -2000,7 +2000,7 @@
         seasons.forEach(s => { const o = document.createElement('option'); o.value = s; o.textContent = s; sSel.appendChild(o); });
         const oAll = document.createElement('option'); oAll.value = 'all'; oAll.textContent = 'All Seasons'; sSel.appendChild(oAll);
         if(st.season && Array.from(sSel.options).some(o => o.value === st.season)) sSel.value = st.season;
-        else if(seasons.includes('2025/2026')) sSel.value = '2025/2026';
+        else if(seasons.length) sSel.value = seasons[0];
 
         if(st.season_state && Array.from(document.getElementById('seasonStateSelect').options).some(o => o.value === st.season_state)){
           document.getElementById('seasonStateSelect').value = st.season_state;

@@ -547,7 +547,8 @@
       <div class="filter-group">
         <label class="filter-label" for="ltSeason">Season</label>
         <select id="ltSeason">
-          <option value="2025/2026" selected>2025/2026</option>
+          <option value="2026/2027" selected>2026/2027</option>
+          <option value="2025/2026">2025/2026</option>
         </select>
       </div>
 
@@ -602,7 +603,7 @@
           <img id="ltHeroLogo" class="lt-hero-logo" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="Team logo">
           <div>
             <div id="ltHeroTitle" class="lt-hero-title">PWHL Line Tool</div>
-            <div id="ltHeroSub" class="lt-hero-sub">2025/2026 · Regular Season · 5v5 · Totals</div>
+            <div id="ltHeroSub" class="lt-hero-sub">2026/2027 · Regular Season · 5v5 · Totals</div>
           </div>
         </div>
         <div class="lt-hero-actions">
@@ -1964,7 +1965,17 @@
       if(activeTab === 'def') fetchLines('def');
     });
 
-    [ltSeason, ltSeasonState, ltStrengthState].forEach(el => el.addEventListener('change', () => {
+    ltSeason.addEventListener('change', async () => {
+      localStorage.setItem('pwhl_lt_season', ltSeason.value);
+      wowyData = versusData = fwdData = defData = null;
+      await loadPlayers(false);
+      if(ltVsTeam.value) await loadVsPlayers();
+      fetchMainData();
+      if(activeTab === 'fwd') fetchLines('fwd');
+      if(activeTab === 'def') fetchLines('def');
+    });
+
+    [ltSeasonState, ltStrengthState].forEach(el => el.addEventListener('change', () => {
       wowyData = versusData = fwdData = defData = null;
       fetchMainData();
       if(activeTab === 'fwd') fetchLines('fwd');
@@ -2089,6 +2100,14 @@
     // Boot
     (async function boot(){
       populateTeams();
+      try {
+        const meta = await fetch('/api/line-tool/meta').then(r => r.ok ? r.json() : null).catch(() => null);
+        if(meta && Array.isArray(meta.seasons) && meta.seasons.length){
+          ltSeason.innerHTML = meta.seasons.map(s => `<option value="${s}">${s}</option>`).join('');
+          const savedS = localStorage.getItem('pwhl_lt_season');
+          ltSeason.value = (savedS && meta.seasons.includes(savedS)) ? savedS : meta.seasons[0];
+        }
+      } catch(_) {}
       const [zRes] = await Promise.all([
         fetch('/static/zones.json').then(r => r.json()).catch(() => null),
         loadPlayers(false),
