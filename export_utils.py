@@ -417,6 +417,26 @@ def generate_pbp_csv(
         s = str(v).strip()
         return s not in ('', '0', 'none', 'null')
 
+    def _goalie_identity(v: Any) -> str:
+        """Extract a stable identity key for a goalie object (preferring numeric id)."""
+        if not _has_meaningful(v):
+            return ''
+        if isinstance(v, dict):
+            for kk in ('id', 'playerId', 'playerID'):
+                val = v.get(kk)
+                if val not in (None, '', 0):
+                    return f"id:{str(val).strip()}"
+            fn = str(v.get('firstName') or '').strip()
+            ln = str(v.get('lastName') or '').strip()
+            full = f"{fn} {ln}".strip() or str(v.get('fullName') or v.get('name') or '').strip()
+            if full:
+                return f"name:{full.lower()}"
+            jn = v.get('jerseyNumber') or v.get('jersey')
+            if jn not in (None, ''):
+                return f"no:{str(jn).strip()}"
+            return ''
+        return f"raw:{str(v).strip().lower()}"
+
     def _goalie_change_team_id(ev: Dict[str, Any]) -> str:
         d0 = ev.get('details') or {}
         # Prefer explicit team object
@@ -497,11 +517,13 @@ def generate_pbp_csv(
             home_id, away_id = inferred_ids[0], inferred_ids[1]
 
         goalie_present: Dict[str, bool] = {tid: True for tid in team_ids_known}
+        active_goalies: Dict[str, set[str]] = {tid: set() for tid in team_ids_known}
 
         # Build unified timeline honoring raw order within the same timestamp.
         # (pi, ts, raw_index, kind, stable_index, ev)
         # kind: 0 goalie_change, 1 final_event
         timeline: List[Tuple[int, int, int, int, int, Dict[str, Any]]] = []
+        gc_entries: List[Tuple[int, int, int, str, str, str]] = []  # (pi, ts, raw_i, team_id, in_id, out_id)
         for raw_i, ev0 in enumerate(pbp_all or []):
             et0 = str(ev0.get('event') or '').lower()
             if et0 not in ('goalie_change', 'goalie-change'):
@@ -510,6 +532,34 @@ def generate_pbp_csv(
             pi = period_index_from_details(d0)
             ts = to_seconds(str(d0.get('time') or '0:00'))
             timeline.append((pi, ts, raw_i, 0, -1, ev0))
+            tid0 = _goalie_change_team_id(ev0)
+            ci0 = _get_ci(d0, 'GoalieComingIn', 'goalieComingIn', 'goalie_coming_in', 'goalie_in')
+            co0 = _get_ci(
+                d0,
+                'GoalieComingOut',
+                'goalieComingOut',
+                'goalie_coming_out',
+                'goalie_out',
+                'goalieGoingOut',
+                'GoalieGoingOut',
+                'goalie_going_out',
+            )
+            gc_entries.append((pi, ts, raw_i, tid0, _goalie_identity(ci0), _goalie_identity(co0)))
+
+        # Identify OUT-only goalie_change events that are paired with an IN-only event
+        # for a *different* goalie on the same team at the same timestamp (<= 2s).
+        # HockeyTech frequently emits goalie substitutions as two separate events,
+        # sometimes with IN before OUT (which previously left the team stuck in EN).
+        paired_sub_out_raw_indices: set[int] = set()
+        for pi_a, ts_a, raw_a, tid_a, in_a, out_a in gc_entries:
+            if not tid_a or not out_a or in_a:
+                continue
+            for pi_b, ts_b, raw_b, tid_b, in_b, out_b in gc_entries:
+                if raw_b == raw_a or tid_b != tid_a or pi_b != pi_a:
+                    continue
+                if in_b and not out_b and in_b != out_a and abs(ts_b - ts_a) <= 2:
+                    paired_sub_out_raw_indices.add(raw_a)
+                    break
 
         for stable_i, ev2 in enumerate(events):
             if not isinstance(ev2, dict):
@@ -544,10 +594,27 @@ def generate_pbp_csv(
                     'GoalieGoingOut',
                     'goalie_going_out',
                 )
-                # If both present, treat as out then in.
-                if _has_meaningful(coming_out):
-                    goalie_present[team_id] = False
-                if _has_meaningful(coming_in):
+                out_has = _has_meaningful(coming_out)
+                in_has = _has_meaningful(coming_in)
+                out_id = _goalie_identity(coming_out) if out_has else ''
+                in_id = _goalie_identity(coming_in) if in_has else ''
+
+                # Process OUT first, then IN (if both present on the same event).
+                if out_has:
+                    if out_id:
+                        active_goalies.setdefault(team_id, set()).discard(out_id)
+                        # Only mark empty net if no other active goalie remains AND this
+                        # isn't the OUT half of a same-timestamp goalie substitution.
+                        if _raw_i in paired_sub_out_raw_indices:
+                            goalie_present[team_id] = True
+                        else:
+                            goalie_present[team_id] = bool(active_goalies[team_id])
+                    else:
+                        active_goalies[team_id] = set()
+                        goalie_present[team_id] = False
+                if in_has:
+                    if in_id:
+                        active_goalies.setdefault(team_id, set()).add(in_id)
                     goalie_present[team_id] = True
                 continue
 
@@ -986,6 +1053,24 @@ def generate_pbp_csv(
             if tag:
                 # Output strength is ONLY the empty-net state when present.
                 strengths[i_tag] = tag
+
+    # Safeguard: warn if a game produces an implausible number of ENA shots/goals
+    # (e.g., >= 5) or any ENF+ENA state, which usually indicates an upstream goalie_change quirk.
+    _ena_shot_count = sum(
+        1
+        for i_ev, ev_obj in enumerate(final_events)
+        if str(ev_obj.get('event') or '').lower() in ('shot', 'goal')
+        and i_ev < len(empty_net_tags)
+        and 'ENA' in (empty_net_tags[i_ev] or '')
+    )
+    _both_en_count = sum(1 for tag in empty_net_tags if tag == 'ENF+ENA')
+    if _ena_shot_count >= 5 or _both_en_count > 0:
+        import sys as _sys
+        print(
+            f"[WARN] export_utils: Game {game_id} has {_ena_shot_count} ENA shots/goals "
+            f"and {_both_en_count} ENF+ENA events — check raw goalie_change feed.",
+            file=_sys.stderr,
+        )
 
     # --- xG model helpers ---
     _XG_MODEL: Dict[str, Any] | None = None
