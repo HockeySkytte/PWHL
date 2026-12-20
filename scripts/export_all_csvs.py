@@ -421,6 +421,7 @@ def main():
     parser.add_argument('--no-supabase', action='store_true', help='Skip Supabase upserts (CSV-only mode)')
     parser.add_argument('--no-csv', action='store_true', default=True, help='Skip writing CSV files (default; Supabase-only mode)')
     parser.add_argument('--csv', action='store_true', help='Also write CSV files to disk (overrides --no-csv default)')
+    parser.add_argument('--force', action='store_true', help='Overwrite Supabase rows even for optically tracked games (video_coverage_ratio > 0)')
     args = parser.parse_args()
 
     # --csv explicitly enables CSV output, overriding the --no-csv default
@@ -429,11 +430,20 @@ def main():
 
     # Determine whether to upsert to Supabase
     use_supabase = _HAS_SUPABASE and not args.no_supabase
+    tracked_gids: set[str] = set()
     if use_supabase:
         assert get_supabase_client is not None and upsert_teams is not None
         try:
-            get_supabase_client()
+            sb_client = get_supabase_client()
             print("Supabase connection OK — will upsert games to Supabase.")
+            if not args.force:
+                try:
+                    resp = sb_client.table("pwhl_tracked_games").select("game_id").gt("video_coverage_ratio", 0).execute()
+                    tracked_gids = {str(r["game_id"]) for r in (resp.data or []) if r.get("game_id") is not None}
+                    if tracked_gids:
+                        print(f"  Optical-tracking guard active: skipping Supabase overwrite for {len(tracked_gids)} tracked game(s).")
+                except Exception as gexc:
+                    print(f"  [warn] Could not query pwhl_tracked_games for guard: {gexc}")
             # Upsert teams once at startup (only if Teams.csv still exists on disk)
             if os.path.exists(TEAMS_CSV):
                 upsert_teams(TEAMS_CSV)
@@ -515,6 +525,9 @@ def main():
             continue
         gid_str = str(gid)
         tag = f"[{i}/{len(games_to_process)}] " if not args.game_id else ""
+        if use_supabase and not write_csv and not args.force and gid_str in tracked_gids:
+            print(f"{tag}Game {gid_str} ({game.get('full_date', '')} {game.get('away_team', '')} @ {game.get('home_team', '')})… skipped (optically tracked)")
+            continue
         print(f"{tag}Game {gid_str} ({game.get('full_date', '')} {game.get('away_team', '')} @ {game.get('home_team', '')})…", end='', flush=True)
 
         lineups_path = os.path.join(OUT_LINEUPS, f"{gid_str}_teams.csv")
