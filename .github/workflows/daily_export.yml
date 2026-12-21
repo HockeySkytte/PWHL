@@ -20,11 +20,11 @@ on:
         required: false
         default: ""
   schedule:
-    # Primary ~16:17 Danish time (CET, 15:17 UTC) so all previous-night games & shifts are finalized,
-    # plus an evening backup slot (~20:37 CET) in case GitHub drops a scheduled trigger under load.
+    # Primary ~12:17 Danish time (CET, 11:17 UTC) when ~95% of previous-night games are ready,
+    # plus a ~16:37 CET backup slot (15:37 UTC) to catch any late-posted shifts/games or dropped crons.
     # Both scripts are idempotent and guarded against overwriting optically tracked games.
-    - cron: "17 15 * * *"
-    - cron: "37 19 * * *"
+    - cron: "17 11 * * *"
+    - cron: "37 15 * * *"
 
 permissions:
   contents: read
