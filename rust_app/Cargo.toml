@@ -10,7 +10,6 @@ bytes = "1"
 chrono = { version = "0.4", features = ["serde"] }
 csv = "1"
 dotenvy = "0.15"
-duckdb = { version = "1", features = ["bundled"] }
 futures = "0.3"
 minijinja = { version = "2", features = ["loader", "json"] }
 moka = { version = "0.12", features = ["future"] }
@@ -27,8 +26,17 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 unicode-normalization = "0.1"
 urlencoding = "2"
 
+# On Linux (Render native Rust & Docker), download the official prebuilt libduckdb.so
+# instead of compiling DuckDB's C++ amalgamation from source (prevents >8GB build OOMs
+# and cuts Render deploy times from ~10m to ~1-2m). On Windows, keep static bundled build.
+[target.'cfg(target_os = "windows")'.dependencies]
+duckdb = { version = "1", features = ["bundled"] }
+
+[target.'cfg(not(target_os = "windows"))'.dependencies]
+duckdb = { version = "1", features = ["download-lib"] }
+
 [profile.release]
-lto = "thin"
-codegen-units = 1
+lto = false
+codegen-units = 4
 strip = "symbols"
 opt-level = 3

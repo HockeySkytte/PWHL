@@ -40,6 +40,7 @@ data_parquet/
 !rust_app/
 !rust_app/Cargo.toml
 !rust_app/Cargo.lock
+!rust_app/build.rs
 !rust_app/Dockerfile
 !rust_app/README.md
 !rust_app/src/
