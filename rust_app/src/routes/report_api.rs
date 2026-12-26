@@ -2574,10 +2574,27 @@ async fn report_video_events(
 
 /// `POST /api/report/reload`
 async fn report_reload(State(state): State<Arc<AppState>>) -> impl IntoResponse {
+    let mut r2_updated = false;
+    if let Some(db) = state.duckdb.as_deref() {
+        if db.is_remote() {
+            match db.sync_remote(&state.http).await {
+                Ok(changed) => {
+                    r2_updated = changed;
+                    if changed {
+                        state.invalidate_data_caches();
+                    }
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, "Remote R2 sync failed during /api/report/reload");
+                }
+            }
+        }
+    }
     match state.analytics.load(true).await {
         Ok(snap) => {
             let count = snap.pbp.iter().filter(|r| r.kind.is_report_event()).count();
-            Json(json!({ "status": "reloaded", "rows": count })).into_response()
+            Json(json!({ "status": "reloaded", "rows": count, "r2_updated": r2_updated }))
+                .into_response()
         }
         Err(e) => internal_err(e).into_response(),
     }

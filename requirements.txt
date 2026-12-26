@@ -6,3 +6,6 @@ python-dateutil
 beautifulsoup4
 supabase
 python-dotenv
+duckdb
+pyarrow
+boto3

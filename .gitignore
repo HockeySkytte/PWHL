@@ -8,6 +8,8 @@ venv/
 .env.local
 pip-wheel-metadata/
 *.mp4
+/data_parquet/
+data_parquet/
 
 # Default-ignore allowlist
 *
@@ -56,6 +58,8 @@ rust_app/target/
 !scripts/
 !scripts/__init__.py
 !scripts/export_all_csvs.py
+!scripts/export_parquet_duckdb.py
+!scripts/upload_parquet_r2.py
 !scripts/pwhl_api.py
 !scripts/sync_daily_official_shifts.py
 !tests/

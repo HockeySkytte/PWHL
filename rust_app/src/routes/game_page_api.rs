@@ -12,6 +12,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::sync::RwLock;
 
+use crate::clients::duckdb_store::{DuckDbStore, SqlParam};
 use crate::clients::hockeytech::{abs_asset_url, ScheduleGame};
 use crate::clients::supabase::SupabaseClient;
 use crate::state::{AppState, CachedGameBundle};
@@ -68,7 +69,10 @@ fn players_dir_lock() -> &'static RwLock<Option<(Instant, Arc<PlayersDir>)>> {
     PLAYERS_DIR_CACHE.get_or_init(|| RwLock::new(None))
 }
 
-async fn load_players_dir(supabase: &SupabaseClient) -> Arc<PlayersDir> {
+async fn load_players_dir(
+    duckdb: Option<&DuckDbStore>,
+    supabase: &SupabaseClient,
+) -> Arc<PlayersDir> {
     {
         let guard = players_dir_lock().read().await;
         if let Some((ts, data)) = guard.as_ref() {
@@ -81,38 +85,49 @@ async fn load_players_dir(supabase: &SupabaseClient) -> Arc<PlayersDir> {
     let mut by_id: HashMap<String, PlayerDirEntry> = HashMap::new();
     let mut by_norm: HashMap<String, PlayerDirEntry> = HashMap::new();
 
-    if supabase.is_configured() {
-        if let Ok(rows) = supabase
+    let rows_opt: Option<Vec<Value>> = if let Some(db) = duckdb {
+        db.query_json_rows(
+            "SELECT player_id, name, jersey_number, position, team_id FROM pwhl_players",
+            vec![],
+        )
+        .await
+        .ok()
+    } else if supabase.is_configured() {
+        supabase
             .fetch_all::<Value, _, _>(
                 "pwhl_players",
                 &[("select", "player_id,name,jersey_number,position,team_id")],
             )
             .await
-        {
-            for r in rows {
-                let pid_s = val_str(r.get("player_id")).trim().to_string();
-                let name = val_str(r.get("name")).trim().to_string();
-                if pid_s.is_empty() && name.is_empty() {
-                    continue;
-                }
-                let headshot = if !pid_s.is_empty() && pid_s.chars().all(|c| c.is_ascii_digit()) {
-                    format!("https://assets.leaguestat.com/pwhl/120x160/{pid_s}.jpg")
-                } else {
-                    String::new()
-                };
-                let rec = PlayerDirEntry {
-                    player_id: pid_s.clone(),
-                    name: name.clone(),
-                    jersey: val_str(r.get("jersey_number")).trim().to_string(),
-                    position: val_str(r.get("position")).trim().to_uppercase(),
-                    headshot,
-                };
-                if !pid_s.is_empty() {
-                    by_id.insert(pid_s, rec.clone());
-                }
-                if !name.is_empty() {
-                    by_norm.insert(norm_name(&name), rec);
-                }
+            .ok()
+    } else {
+        None
+    };
+
+    if let Some(rows) = rows_opt {
+        for r in rows {
+            let pid_s = val_str(r.get("player_id")).trim().to_string();
+            let name = val_str(r.get("name")).trim().to_string();
+            if pid_s.is_empty() && name.is_empty() {
+                continue;
+            }
+            let headshot = if !pid_s.is_empty() && pid_s.chars().all(|c| c.is_ascii_digit()) {
+                format!("https://assets.leaguestat.com/pwhl/120x160/{pid_s}.jpg")
+            } else {
+                String::new()
+            };
+            let rec = PlayerDirEntry {
+                player_id: pid_s.clone(),
+                name: name.clone(),
+                jersey: val_str(r.get("jersey_number")).trim().to_string(),
+                position: val_str(r.get("position")).trim().to_uppercase(),
+                headshot,
+            };
+            if !pid_s.is_empty() {
+                by_id.insert(pid_s, rec.clone());
+            }
+            if !name.is_empty() {
+                by_norm.insert(norm_name(&name), rec);
             }
         }
     }
@@ -159,12 +174,43 @@ async fn get_game_bundle(
     }
 
     let (players_dir, sched_game) = tokio::join!(
-        load_players_dir(&state.supabase),
+        load_players_dir(state.duckdb.as_deref(), &state.supabase),
         state.schedule.find_game(game_id)
     );
 
-    let (pbp_rows, lineup_rows, tg_rows, zt_rows, shift_rows) =
-        if !force_live && state.supabase.is_configured() {
+    let (pbp_rows, lineup_rows, tg_rows, zt_rows, shift_rows) = if !force_live {
+        if let Some(db) = state.duckdb.as_deref() {
+            let gid_param = SqlParam::Int(game_id as i64);
+            let (pbp, lu, tg, zt, sh) = tokio::join!(
+                db.query_json_rows(
+                    "SELECT * FROM pwhl_pbp WHERE game_id = ? ORDER BY event_id ASC",
+                    vec![gid_param.clone()],
+                ),
+                db.query_json_rows(
+                    "SELECT * FROM pwhl_lineups WHERE game_id = ?",
+                    vec![gid_param.clone()],
+                ),
+                db.query_json_rows(
+                    "SELECT * FROM pwhl_tracked_games WHERE game_id = ?",
+                    vec![gid_param.clone()],
+                ),
+                db.query_json_rows(
+                    "SELECT * FROM pwhl_zone_time_players WHERE game_id = ?",
+                    vec![gid_param.clone()],
+                ),
+                db.query_json_rows(
+                    "SELECT * FROM pwhl_shifts WHERE game_id = ? ORDER BY period ASC, shift_index ASC",
+                    vec![gid_param],
+                ),
+            );
+            (
+                pbp.unwrap_or_default(),
+                lu.unwrap_or_default(),
+                tg.unwrap_or_default(),
+                zt.unwrap_or_default(),
+                sh.unwrap_or_default(),
+            )
+        } else if state.supabase.is_configured() {
             let gid_eq = format!("eq.{game_id}");
             let pbp_params = [
                 ("game_id", gid_eq.as_str()),
@@ -206,7 +252,10 @@ async fn get_game_bundle(
             )
         } else {
             (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new())
-        };
+        }
+    } else {
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new())
+    };
 
     let bundle = if !pbp_rows.is_empty() || !lineup_rows.is_empty() {
         build_supabase_bundle(
@@ -2381,5 +2430,47 @@ mod tests {
         assert_eq!(round_n(1323.0 / 60.0, 1), 22.1);
         assert_eq!(round_n(561.0 / 60.0, 1), 9.3);
         assert_eq!(round_n(-9.0 / 150.0 * 42.5, 1), -2.5);
+    }
+
+    #[tokio::test]
+    async fn test_duckdb_local_parquet_game_bundle_5_tables_if_present() {
+        let parquet_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .join("data_parquet");
+        if !parquet_dir.join("pwhl_pbp.parquet").is_file() {
+            return;
+        }
+        let db = DuckDbStore::open_for_local_dir(&parquet_dir, "150MB", 2)
+            .expect("open local parquet DuckDbStore");
+
+        let gid = SqlParam::Int(349);
+        let (pbp, lu, tg, zt, sh) = tokio::join!(
+            db.query_json_rows(
+                "SELECT * FROM pwhl_pbp WHERE game_id = ? ORDER BY event_id ASC",
+                vec![gid.clone()],
+            ),
+            db.query_json_rows(
+                "SELECT * FROM pwhl_lineups WHERE game_id = ?",
+                vec![gid.clone()],
+            ),
+            db.query_json_rows(
+                "SELECT * FROM pwhl_tracked_games WHERE game_id = ?",
+                vec![gid.clone()],
+            ),
+            db.query_json_rows(
+                "SELECT * FROM pwhl_zone_time_players WHERE game_id = ?",
+                vec![gid.clone()],
+            ),
+            db.query_json_rows(
+                "SELECT * FROM pwhl_shifts WHERE game_id = ? ORDER BY period ASC, shift_index ASC",
+                vec![gid],
+            ),
+        );
+        assert!(!pbp.unwrap().is_empty());
+        assert!(!lu.unwrap().is_empty());
+        assert!(!tg.unwrap().is_empty());
+        assert!(!zt.unwrap().is_empty());
+        assert!(!sh.unwrap().is_empty());
     }
 }

@@ -1,8 +1,13 @@
-# Multi-stage lean Linux release build for Render (targeting ~30-60 MB RSS)
+# Multi-stage lean Linux release build for Render (targeting ~30-85 MB RSS)
 # Build context should be the repository root (c:\Apps\PWHL):
 #   docker build -f rust_app/Dockerfile -t pwhl-rust-app .
 
 FROM rust:1-slim-bookworm AS builder
+
+# C++ toolchain required to compile bundled DuckDB amalgamation cleanly
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends g++ pkg-config \
+    && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /build/rust_app
 
@@ -19,7 +24,7 @@ RUN touch src/main.rs && cargo build --release
 FROM debian:bookworm-slim AS runtime
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates \
+    && apt-get install -y --no-install-recommends ca-certificates libstdc++6 \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app

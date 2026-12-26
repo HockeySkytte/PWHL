@@ -4,6 +4,11 @@
 
 FROM rust:1-slim-bookworm AS builder
 
+# C++ toolchain required to compile bundled DuckDB amalgamation cleanly
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends g++ pkg-config \
+    && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /build/rust_app
 
 # Cache dependency compilation separately from source changes
@@ -19,7 +24,7 @@ RUN touch src/main.rs && cargo build --release
 FROM debian:bookworm-slim AS runtime
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates \
+    && apt-get install -y --no-install-recommends ca-certificates libstdc++6 \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app

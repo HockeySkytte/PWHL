@@ -10,10 +10,11 @@ use serde::{Deserialize, Serialize};
 use smallvec::SmallVec;
 use tokio::sync::Semaphore;
 
+use crate::clients::duckdb_store::DuckDbStore;
 use crate::clients::hockeytech::HockeyTechClient;
 use crate::clients::stripe::StripeClient;
 use crate::clients::supabase::SupabaseClient;
-use crate::config::AppConfig;
+use crate::config::{AppConfig, DataBackend};
 use crate::domain::xg::XgModel;
 use crate::domain::zones::ZoneClassifier;
 use crate::store::analytics::AnalyticsStore;
@@ -94,6 +95,7 @@ pub struct CachedGameBundle {
 pub struct AppState {
     pub config: Arc<AppConfig>,
     pub http: Client,
+    pub duckdb: Option<Arc<DuckDbStore>>,
     pub supabase: SupabaseClient,
     pub hockeytech: HockeyTechClient,
     pub stripe: StripeClient,
@@ -129,6 +131,20 @@ impl AppState {
             .gzip(true)
             .build()?;
 
+        let duckdb = match DuckDbStore::open_async(&config, &http).await {
+            Ok(opt) => opt.map(Arc::new),
+            Err(err) => {
+                if config.data_backend == DataBackend::DuckDb {
+                    return Err(err);
+                }
+                tracing::warn!(
+                    error = %err,
+                    "Failed initializing DuckDB/Parquet backend in auto mode; falling back to Supabase"
+                );
+                None
+            }
+        };
+
         let supabase = SupabaseClient::new(
             http.clone(),
             config.supabase_url.clone(),
@@ -138,7 +154,9 @@ impl AppState {
         let stripe = StripeClient::new(http.clone(), &config);
         let templates = TemplateEngine::new(&config.templates_dir)?;
 
-        let teams = Arc::new(TeamDirectory::load(&supabase, &config.teams_csv_path).await);
+        let teams = Arc::new(
+            TeamDirectory::load(duckdb.as_deref(), &supabase, &config.teams_csv_path).await,
+        );
         let schedule = ScheduleStore::new(
             hockeytech.clone(),
             Arc::clone(&config),
@@ -146,6 +164,7 @@ impl AppState {
         );
         let cold_load_gate = Arc::new(Semaphore::new(1));
         let analytics = AnalyticsStore::new(
+            duckdb.clone(),
             supabase.clone(),
             Arc::clone(&teams),
             Arc::clone(&cold_load_gate),
@@ -210,6 +229,7 @@ impl AppState {
         Ok(Arc::new(Self {
             config,
             http,
+            duckdb,
             supabase,
             hockeytech,
             stripe,
@@ -229,6 +249,14 @@ impl AppState {
             lt_pbp_cache,
             lt_league_cache,
         }))
+    }
+
+    /// Invalidate derived in-memory caches after remote Parquet files update.
+    pub fn invalidate_data_caches(&self) {
+        self.game_bundle_cache.invalidate_all();
+        self.lt_shifts_cache.invalidate_all();
+        self.lt_pbp_cache.invalidate_all();
+        self.lt_league_cache.invalidate_all();
     }
 
     /// Fetch game summary through bounded `game_summary_cache` (600s TTL).

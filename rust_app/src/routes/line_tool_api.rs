@@ -98,7 +98,7 @@ fn fallback_seasons() -> Vec<String> {
 }
 
 async fn get_seasons(state: &AppState) -> Vec<String> {
-    if !state.supabase.is_configured() {
+    if state.duckdb.is_none() && !state.supabase.is_configured() {
         return fallback_seasons();
     }
 
@@ -122,35 +122,57 @@ async fn get_seasons(state: &AppState) -> Vec<String> {
         }
     }
 
-    #[derive(Deserialize)]
-    struct RawSeasonRow {
-        season: Option<String>,
-    }
+    let seasons_res: Result<Vec<String>> = if let Some(db) = state.duckdb.as_ref() {
+        db.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT DISTINCT TRIM(season) FROM pwhl_tracked_games \
+                 WHERE season IS NOT NULL AND TRIM(season) <> '' ORDER BY 1 DESC",
+            )?;
+            let mut rows = stmt.query([])?;
+            let mut out = Vec::new();
+            while let Some(row) = rows.next()? {
+                let s: String = row.get(0)?;
+                if !s.is_empty() {
+                    out.push(s);
+                }
+            }
+            Ok(out)
+        })
+        .await
+    } else {
+        #[derive(Deserialize)]
+        struct RawSeasonRow {
+            season: Option<String>,
+        }
 
-    let mut seen = HashSet::new();
-    let res = state
-        .supabase
-        .stream_pages::<RawSeasonRow, _, _, _>(
-            "pwhl_tracked_games",
-            &[("select", "season")],
-            DEFAULT_PAGE_SIZE,
-            |page| {
-                for r in page {
-                    if let Some(s) = r.season {
-                        let trimmed = s.trim();
-                        if !trimmed.is_empty() {
-                            seen.insert(trimmed.to_string());
+        let mut seen = HashSet::new();
+        state
+            .supabase
+            .stream_pages::<RawSeasonRow, _, _, _>(
+                "pwhl_tracked_games",
+                &[("select", "season")],
+                DEFAULT_PAGE_SIZE,
+                |page| {
+                    for r in page {
+                        if let Some(s) = r.season {
+                            let trimmed = s.trim();
+                            if !trimmed.is_empty() {
+                                seen.insert(trimmed.to_string());
+                            }
                         }
                     }
-                }
-            },
-        )
-        .await;
+                },
+            )
+            .await
+            .map(|_| {
+                let mut seasons: Vec<String> = seen.into_iter().collect();
+                seasons.sort_by(|a, b| b.cmp(a));
+                seasons
+            })
+    };
 
-    match res {
-        Ok(_) if !seen.is_empty() => {
-            let mut seasons: Vec<String> = seen.into_iter().collect();
-            seasons.sort_by(|a, b| b.cmp(a));
+    match seasons_res {
+        Ok(seasons) if !seasons.is_empty() => {
             let mut guard = cell.data.write().await;
             *guard = Some((Instant::now(), seasons.clone()));
             seasons
@@ -186,53 +208,101 @@ async fn get_players_map(state: &AppState) -> Result<Arc<LtPlayersMap>> {
 
     let _permit = state.cold_load_gate.acquire().await?;
 
-    #[derive(Deserialize)]
-    struct RawPlayerRow {
-        player_id: Option<Value>,
-        name: Option<String>,
-        jersey_number: Option<Value>,
-        position: Option<String>,
-    }
+    let pmap: LtPlayersMap = if let Some(db) = state.duckdb.as_ref() {
+        db.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT player_id, name, jersey_number, position \
+                 FROM pwhl_players ORDER BY player_id ASC",
+            )?;
+            let mut rows = stmt.query([])?;
+            let mut map: LtPlayersMap = HashMap::new();
+            while let Some(row) = rows.next()? {
+                let Some(pid_i64) = row.get::<_, Option<i64>>(0)? else {
+                    continue;
+                };
+                let Ok(pid) = i32::try_from(pid_i64) else {
+                    continue;
+                };
+                let raw_name = row.get::<_, Option<String>>(1)?.unwrap_or_default();
+                let trimmed_name = raw_name.trim();
+                let name = if trimmed_name.is_empty() {
+                    format!("#{pid}")
+                } else {
+                    trimmed_name.to_string()
+                };
+                let nn = norm_name(&raw_name);
+                let jersey = row
+                    .get::<_, Option<i64>>(2)?
+                    .map(|n| n.to_string())
+                    .unwrap_or_default();
+                let position = row
+                    .get::<_, Option<String>>(3)?
+                    .unwrap_or_default()
+                    .trim()
+                    .to_ascii_uppercase();
+                map.insert(
+                    pid,
+                    LtPlayerInfo {
+                        name,
+                        norm_name: nn,
+                        jersey,
+                        position,
+                    },
+                );
+            }
+            Ok(map)
+        })
+        .await?
+    } else {
+        #[derive(Deserialize)]
+        struct RawPlayerRow {
+            player_id: Option<Value>,
+            name: Option<String>,
+            jersey_number: Option<Value>,
+            position: Option<String>,
+        }
 
-    let mut pmap: LtPlayersMap = HashMap::new();
-    state
-        .supabase
-        .stream_pages::<RawPlayerRow, _, _, _>(
-            "pwhl_players",
-            &[("select", PLAYERS_SELECT), ("order", "player_id.asc")],
-            DEFAULT_PAGE_SIZE,
-            |page| {
-                for r in page {
-                    let Some(pid) = json_val_to_i32(r.player_id) else {
-                        continue;
-                    };
-                    let raw_name = r.name.unwrap_or_default();
-                    let trimmed_name = raw_name.trim();
-                    let name = if trimmed_name.is_empty() {
-                        format!("#{pid}")
-                    } else {
-                        trimmed_name.to_string()
-                    };
-                    let nn = norm_name(&raw_name);
-                    let jersey = json_val_to_string(r.jersey_number);
-                    let position = r
-                        .position
-                        .unwrap_or_default()
-                        .trim()
-                        .to_ascii_uppercase();
-                    pmap.insert(
-                        pid,
-                        LtPlayerInfo {
-                            name,
-                            norm_name: nn,
-                            jersey,
-                            position,
-                        },
-                    );
-                }
-            },
-        )
-        .await?;
+        let mut map: LtPlayersMap = HashMap::new();
+        state
+            .supabase
+            .stream_pages::<RawPlayerRow, _, _, _>(
+                "pwhl_players",
+                &[("select", PLAYERS_SELECT), ("order", "player_id.asc")],
+                DEFAULT_PAGE_SIZE,
+                |page| {
+                    for r in page {
+                        let Some(pid) = json_val_to_i32(r.player_id) else {
+                            continue;
+                        };
+                        let raw_name = r.name.unwrap_or_default();
+                        let trimmed_name = raw_name.trim();
+                        let name = if trimmed_name.is_empty() {
+                            format!("#{pid}")
+                        } else {
+                            trimmed_name.to_string()
+                        };
+                        let nn = norm_name(&raw_name);
+                        let jersey = json_val_to_string(r.jersey_number);
+                        let position = r
+                            .position
+                            .unwrap_or_default()
+                            .trim()
+                            .to_ascii_uppercase();
+                        map.insert(
+                            pid,
+                            LtPlayerInfo {
+                                name,
+                                norm_name: nn,
+                                jersey,
+                                position,
+                            },
+                        );
+                    }
+                },
+            )
+            .await?;
+        map
+    };
 
     let arc = Arc::new(pmap);
     {
@@ -263,6 +333,70 @@ async fn fetch_team_shifts_uncached(
     tc: &str,
     season: &str,
 ) -> Result<Vec<LineToolShift>> {
+    if let Some(db) = state.duckdb.as_ref() {
+        let tc_owned = tc.to_string();
+        let season_owned = season.to_string();
+        return db
+            .with_conn(move |conn| {
+                let mut stmt = conn.prepare(
+                    "SELECT game_id, shift_index, state, player_id, goalie_id, period, duration, strength_state \
+                     FROM pwhl_shifts \
+                     WHERE team = ? AND season = ? \
+                     ORDER BY game_id ASC, shift_index ASC",
+                )?;
+                let mut rows = stmt.query([tc_owned.as_str(), season_owned.as_str()])?;
+                let mut parsed = Vec::new();
+                while let Some(row) = rows.next()? {
+                    let (Some(gid_i64), Some(si_i64)) = (
+                        row.get::<_, Option<i64>>(0)?,
+                        row.get::<_, Option<i64>>(1)?,
+                    ) else {
+                        continue;
+                    };
+                    let row_state = row
+                        .get::<_, Option<String>>(2)?
+                        .unwrap_or_default()
+                        .trim()
+                        .to_ascii_lowercase();
+                    let mut skater_pids: SmallVec<[i32; 6]> = SmallVec::new();
+                    if let Some(raw_pids) = row.get::<_, Option<String>>(3)? {
+                        for tok in raw_pids.split_whitespace() {
+                            if let Ok(pid) = tok.parse::<i32>() {
+                                if !skater_pids.contains(&pid) {
+                                    skater_pids.push(pid);
+                                }
+                            }
+                        }
+                    }
+                    let goalie_pid = row
+                        .get::<_, Option<i64>>(4)?
+                        .and_then(|v| i32::try_from(v).ok());
+                    let period = row.get::<_, Option<i64>>(5)?.unwrap_or(0) as i16;
+                    let duration = row.get::<_, Option<f64>>(6)?.unwrap_or(0.0).max(0.0);
+                    let strength_state = row
+                        .get::<_, Option<String>>(7)?
+                        .unwrap_or_default()
+                        .trim()
+                        .to_string();
+
+                    parsed.push(LineToolShift {
+                        game_id: gid_i64 as i32,
+                        shift_index: si_i64 as i32,
+                        period,
+                        season: season_owned.clone(),
+                        state: row_state,
+                        team: tc_owned.clone(),
+                        strength_state,
+                        duration,
+                        skater_pids,
+                        goalie_pid,
+                    });
+                }
+                Ok(parsed)
+            })
+            .await;
+    }
+
     let team_eq = format!("eq.{tc}");
     let season_eq = format!("eq.{season}");
     let params = [
@@ -371,6 +505,108 @@ async fn get_season_pbp(state: &AppState, season: &str) -> Result<Arc<Vec<LineTo
         .lt_pbp_cache
         .try_get_with(key, async {
             let _permit = state.cold_load_gate.acquire().await?;
+
+            if let Some(db) = state.duckdb.as_ref() {
+                let season_owned = season.to_string();
+                let teams = Arc::clone(&state.teams);
+                let parsed = db
+                    .with_conn(move |conn| {
+                        let mut stmt = conn.prepare(
+                            "SELECT game_id, shift_index, game_date, period, timestamp, event, \
+                                    team, team_home, team_away, p1_name, p2_name, p3_name, \
+                                    goalie_name, xg, box_id, video_time, video_url \
+                             FROM pwhl_pbp \
+                             WHERE season = ? AND event IN ('Shot', 'Goal', 'Block') \
+                               AND shift_index IS NOT NULL \
+                             ORDER BY game_id ASC, id ASC",
+                        )?;
+                        let mut rows = stmt.query([season_owned.as_str()])?;
+                        let mut out = Vec::new();
+                        while let Some(row) = rows.next()? {
+                            let period = row
+                                .get::<_, Option<String>>(3)?
+                                .unwrap_or_default()
+                                .trim()
+                                .to_ascii_uppercase();
+                            if period == "SO" {
+                                continue;
+                            }
+                            let (Some(gid_i64), Some(si_i64)) = (
+                                row.get::<_, Option<i64>>(0)?,
+                                row.get::<_, Option<i64>>(1)?,
+                            ) else {
+                                continue;
+                            };
+                            let game_date = row.get::<_, Option<String>>(2)?.unwrap_or_default();
+                            let timestamp = row.get::<_, Option<String>>(4)?.unwrap_or_default();
+                            let event = row
+                                .get::<_, Option<String>>(5)?
+                                .unwrap_or_default()
+                                .trim()
+                                .to_string();
+                            let raw_team = row.get::<_, Option<String>>(6)?.unwrap_or_default();
+                            let raw_home = row.get::<_, Option<String>>(7)?.unwrap_or_default();
+                            let raw_away = row.get::<_, Option<String>>(8)?.unwrap_or_default();
+
+                            let team_code = resolve_team_code(&teams, &raw_team);
+                            let hc = resolve_team_code(&teams, &raw_home);
+                            let ac = resolve_team_code(&teams, &raw_away);
+                            let opponent_code = if !team_code.is_empty() && team_code == hc {
+                                ac
+                            } else if !team_code.is_empty() && team_code == ac {
+                                hc
+                            } else {
+                                String::new()
+                            };
+
+                            let p1_name = row
+                                .get::<_, Option<String>>(9)?
+                                .unwrap_or_default()
+                                .trim()
+                                .to_string();
+                            let p1_norm = norm_name(&p1_name);
+                            let p2_norm =
+                                norm_name(&row.get::<_, Option<String>>(10)?.unwrap_or_default());
+                            let p3_norm =
+                                norm_name(&row.get::<_, Option<String>>(11)?.unwrap_or_default());
+                            let goalie_norm =
+                                norm_name(&row.get::<_, Option<String>>(12)?.unwrap_or_default());
+                            let xg = row.get::<_, Option<f64>>(13)?.unwrap_or(0.0);
+                            let box_id = row
+                                .get::<_, Option<String>>(14)?
+                                .unwrap_or_default()
+                                .trim()
+                                .to_string();
+                            let video_time = row.get::<_, Option<f64>>(15)?;
+                            let video_url = row.get::<_, Option<String>>(16)?.unwrap_or_default();
+                            let video_id = extract_yt_id(&video_url);
+
+                            out.push(LineToolPbp {
+                                game_id: gid_i64 as i32,
+                                shift_index: si_i64 as i32,
+                                game_date,
+                                period,
+                                timestamp,
+                                event,
+                                team_code,
+                                opponent_code,
+                                box_id,
+                                xg,
+                                p1_name,
+                                p1_norm,
+                                p2_norm,
+                                p3_norm,
+                                goalie_norm,
+                                video_id,
+                                video_time,
+                            });
+                        }
+                        Ok(out)
+                    })
+                    .await?;
+                return Ok::<Arc<Vec<LineToolPbp>>, anyhow::Error>(Arc::new(parsed));
+            }
+
             let season_eq = format!("eq.{season}");
             let params = [
                 ("select", PBP_SELECT),
@@ -492,6 +728,51 @@ async fn get_league_shift_index(
         .lt_league_cache
         .try_get_with(key, async {
             let _permit = state.cold_load_gate.acquire().await?;
+
+            if let Some(db) = state.duckdb.as_ref() {
+                let season_owned = season.to_string();
+                let ss_owned = ss_norm.clone();
+                let st_owned = st_norm.clone();
+                let summary = db
+                    .with_conn(move |conn| {
+                        let mut stmt = conn.prepare(
+                            "SELECT game_id, shift_index, state, duration, strength_state \
+                             FROM pwhl_shifts WHERE season = ?",
+                        )?;
+                        let mut rows = stmt.query([season_owned.as_str()])?;
+                        let mut packed_keys = HashSet::new();
+                        let mut total_duration = 0.0_f64;
+                        while let Some(row) = rows.next()? {
+                            let (Some(gid_i64), Some(si_i64)) = (
+                                row.get::<_, Option<i64>>(0)?,
+                                row.get::<_, Option<i64>>(1)?,
+                            ) else {
+                                continue;
+                            };
+                            let row_state = row
+                                .get::<_, Option<String>>(2)?
+                                .unwrap_or_default()
+                                .trim()
+                                .to_ascii_lowercase();
+                            if !match_season_state(&row_state, &ss_owned) {
+                                continue;
+                            }
+                            let row_strength = row.get::<_, Option<String>>(4)?.unwrap_or_default();
+                            if !match_strength(row_strength.trim(), &st_owned) {
+                                continue;
+                            }
+                            packed_keys.insert(pack_shift_key(gid_i64 as i32, si_i64 as i32));
+                            total_duration += row.get::<_, Option<f64>>(3)?.unwrap_or(0.0).max(0.0);
+                        }
+                        Ok(LeagueShiftSummary {
+                            packed_keys,
+                            total_duration,
+                        })
+                    })
+                    .await?;
+                return Ok::<Arc<LeagueShiftSummary>, anyhow::Error>(Arc::new(summary));
+            }
+
             let season_eq = format!("eq.{season}");
             let params = [
                 ("select", LEAGUE_SHIFTS_SELECT),
@@ -2575,6 +2856,7 @@ mod tests {
     #[tokio::test]
     async fn test_router_endpoints_and_proxies() {
         let mut cfg = AppConfig::from_env();
+        cfg.data_backend = crate::config::DataBackend::Supabase;
         cfg.supabase_url = None;
         cfg.supabase_key = None;
         let state = AppState::init(cfg).await.expect("init AppState");
@@ -2710,5 +2992,118 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn test_line_tool_duckdb_endpoints_if_parquet_present() {
+        let mut cfg = AppConfig::from_env();
+        if !cfg.parquet_dir.join("pwhl_pbp.parquet").is_file() {
+            return;
+        }
+        cfg.data_backend = crate::config::DataBackend::DuckDb;
+        cfg.supabase_url = None;
+        cfg.supabase_key = None;
+        let state = AppState::init(cfg).await.expect("init DuckDB AppState");
+        assert!(state.duckdb.is_some());
+        assert!(!state.supabase.is_configured());
+
+        let app = router().with_state(state);
+
+        // 1. /api/line-tool/meta
+        let res = app
+            .clone()
+            .oneshot(Request::builder().uri("/api/line-tool/meta").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let meta: Value =
+            serde_json::from_slice(&axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap())
+                .unwrap();
+        assert!(meta["seasons"].as_array().unwrap().iter().any(|s| s == "2025/2026"));
+
+        // 2. /api/line-tool/players
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/line-tool/players?team=MTL&season=2025/2026")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let players: Value =
+            serde_json::from_slice(&axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap())
+                .unwrap();
+        assert!(players["players"].as_array().unwrap().len() >= 15);
+
+        // 3. /api/line-tool/data
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/line-tool/data?team=MTL&season=2025/2026&seasonState=regular&strengthState=5v5&players=42,32")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let data: Value =
+            serde_json::from_slice(&axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap())
+                .unwrap();
+        assert!(data["toi"].as_f64().unwrap() > 0.0);
+        assert!(data["leagueToi"].as_f64().unwrap() > 0.0);
+
+        // 4. /api/line-tool/wowy
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/line-tool/wowy?team=MTL&season=2025/2026&seasonState=regular&strengthState=5v5&players=42,32")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let wowy: Value =
+            serde_json::from_slice(&axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap())
+                .unwrap();
+        assert!(!wowy["combos"].as_array().unwrap().is_empty());
+
+        // 5. /api/line-tool/versus
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/line-tool/versus?team=MTL&season=2025/2026&seasonState=regular&strengthState=5v5&players=42&vs_team=BOS")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let versus: Value =
+            serde_json::from_slice(&axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap())
+                .unwrap();
+        assert_eq!(versus["rows"].as_array().unwrap().len(), 2);
+
+        // 6. /api/line-tool/lines
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/line-tool/lines?team=MTL&season=2025/2026&seasonState=regular&strengthState=5v5&type=fwd&scope=team")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let lines: Value =
+            serde_json::from_slice(&axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap())
+                .unwrap();
+        assert!(lines["combos"].as_array().unwrap().len() >= 100);
     }
 }

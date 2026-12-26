@@ -3,6 +3,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use crate::clients::duckdb_store::DuckDbStore;
 use crate::clients::supabase::SupabaseClient;
 use crate::store::intern::norm_name;
 
@@ -67,11 +68,57 @@ struct SupabaseTeamRow {
 }
 
 impl TeamDirectory {
-    /// Load teams from Supabase `pwhl_teams`, falling back to `Teams.csv` if unavailable or empty.
-    pub async fn load(supabase: &SupabaseClient, teams_csv_path: &Path) -> Self {
+    /// Load teams from DuckDB/Parquet `pwhl_teams` when active, otherwise Supabase
+    /// `pwhl_teams`, falling back to `Teams.csv` if unavailable or empty.
+    pub async fn load(
+        duckdb: Option<&DuckDbStore>,
+        supabase: &SupabaseClient,
+        teams_csv_path: &Path,
+    ) -> Self {
         let mut list = Vec::new();
 
-        if supabase.is_configured() {
+        if let Some(db) = duckdb {
+            match db
+                .query_typed::<SupabaseTeamRow>(
+                    "SELECT id, name, nickname, team_code, logo, color FROM pwhl_teams ORDER BY id ASC",
+                    vec![],
+                )
+                .await
+            {
+                Ok(rows) if !rows.is_empty() => {
+                    for r in rows {
+                        let name = r.name.unwrap_or_default().trim().to_string();
+                        if name.is_empty() {
+                            continue;
+                        }
+                        let id = match r.id {
+                            Some(serde_json::Value::Number(n)) => n.to_string(),
+                            Some(serde_json::Value::String(s)) => s.trim().to_string(),
+                            _ => String::new(),
+                        };
+                        list.push(TeamMeta {
+                            id,
+                            name,
+                            nickname: r.nickname.unwrap_or_default().trim().to_string(),
+                            team_code: r
+                                .team_code
+                                .unwrap_or_default()
+                                .trim()
+                                .to_uppercase(),
+                            logo: r.logo.unwrap_or_default().trim().to_string(),
+                            color: r.color.unwrap_or_default().trim().to_string(),
+                        });
+                    }
+                    tracing::info!(count = list.len(), "Loaded teams from DuckDB/Parquet pwhl_teams");
+                }
+                Ok(_) => {
+                    tracing::warn!("DuckDB pwhl_teams returned 0 rows; falling back to Teams.csv");
+                }
+                Err(err) => {
+                    tracing::warn!(error = %err, "Failed to load pwhl_teams from DuckDB; falling back to Teams.csv");
+                }
+            }
+        } else if supabase.is_configured() {
             match supabase
                 .fetch_all::<SupabaseTeamRow, _, _>("pwhl_teams", &[("select", "*")])
                 .await

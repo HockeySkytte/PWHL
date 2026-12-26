@@ -10,6 +10,7 @@ bytes = "1"
 chrono = { version = "0.4", features = ["serde"] }
 csv = "1"
 dotenvy = "0.15"
+duckdb = { version = "1", features = ["bundled"] }
 futures = "0.3"
 minijinja = { version = "2", features = ["loader", "json"] }
 moka = { version = "0.12", features = ["future"] }

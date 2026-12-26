@@ -16,6 +16,7 @@ use serde::Serialize;
 use serde_json::{json, Map, Value};
 use tokio::sync::{mpsc, RwLock};
 
+use crate::clients::duckdb_store::{DuckDbStore, SqlParam};
 use crate::clients::supabase::SupabaseClient;
 use crate::state::AppState;
 use crate::store::intern::norm_name;
@@ -302,7 +303,10 @@ fn players_rows_cache() -> &'static Cache<(Vec<String>, Vec<String>), Arc<Vec<Va
     })
 }
 
-async fn load_tracked_games_cache(supabase: &SupabaseClient) -> Arc<TrackedCacheData> {
+async fn load_tracked_games_cache(
+    duckdb: Option<&DuckDbStore>,
+    supabase: &SupabaseClient,
+) -> Arc<TrackedCacheData> {
     {
         let guard = tracked_lock().read().await;
         if let Some((ts, data)) = guard.as_ref() {
@@ -312,26 +316,34 @@ async fn load_tracked_games_cache(supabase: &SupabaseClient) -> Arc<TrackedCache
         }
     }
 
-    if !supabase.is_configured() {
+    let raw: Vec<Value> = if let Some(db) = duckdb {
+        let sql = format!(
+            "SELECT {TRACKED_SELECT_COLS} FROM pwhl_tracked_games ORDER BY game_date DESC, game_id DESC"
+        );
+        db.query_json_rows(&sql, vec![]).await.unwrap_or_else(|e| {
+            tracing::warn!(error = %e, "Data hub: DuckDB failed to fetch pwhl_tracked_games");
+            Vec::new()
+        })
+    } else if supabase.is_configured() {
+        supabase
+            .fetch_all(
+                "pwhl_tracked_games",
+                &[
+                    ("select", TRACKED_SELECT_COLS),
+                    ("order", "game_date.desc,game_id.desc"),
+                ],
+            )
+            .await
+            .unwrap_or_else(|e| {
+                tracing::warn!(error = %e, "Data hub: failed to fetch pwhl_tracked_games");
+                Vec::new()
+            })
+    } else {
         return Arc::new(TrackedCacheData {
             rows: Vec::new(),
             by_gid: HashMap::new(),
         });
-    }
-
-    let raw: Vec<Value> = supabase
-        .fetch_all(
-            "pwhl_tracked_games",
-            &[
-                ("select", TRACKED_SELECT_COLS),
-                ("order", "game_date.desc,game_id.desc"),
-            ],
-        )
-        .await
-        .unwrap_or_else(|e| {
-            tracing::warn!(error = %e, "Data hub: failed to fetch pwhl_tracked_games");
-            Vec::new()
-        });
+    };
 
     let mut rows: Vec<Value> = Vec::with_capacity(raw.len());
     let mut by_gid: HashMap<String, Value> = HashMap::with_capacity(raw.len());
@@ -393,7 +405,10 @@ async fn load_tracked_games_cache(supabase: &SupabaseClient) -> Arc<TrackedCache
     arc
 }
 
-async fn load_player_directory(supabase: &SupabaseClient) -> Arc<PlayerDirData> {
+async fn load_player_directory(
+    duckdb: Option<&DuckDbStore>,
+    supabase: &SupabaseClient,
+) -> Arc<PlayerDirData> {
     {
         let guard = player_dir_lock().read().await;
         if let Some((ts, data)) = guard.as_ref() {
@@ -403,27 +418,42 @@ async fn load_player_directory(supabase: &SupabaseClient) -> Arc<PlayerDirData> 
         }
     }
 
-    if !supabase.is_configured() {
+    let rows: Vec<Value> = if let Some(db) = duckdb {
+        match db
+            .query_json_rows("SELECT player_id, name, position FROM pwhl_players", vec![])
+            .await
+        {
+            Ok(r) => r,
+            Err(e) => {
+                tracing::warn!(error = %e, "Data hub: DuckDB could not load pwhl_players");
+                return Arc::new(PlayerDirData {
+                    skaters: Vec::new(),
+                    goalies: Vec::new(),
+                    pid_to_name: HashMap::new(),
+                });
+            }
+        }
+    } else if supabase.is_configured() {
+        match supabase
+            .fetch_all("pwhl_players", &[("select", "player_id,name,position")])
+            .await
+        {
+            Ok(r) => r,
+            Err(e) => {
+                tracing::warn!(error = %e, "Data hub: could not load pwhl_players");
+                return Arc::new(PlayerDirData {
+                    skaters: Vec::new(),
+                    goalies: Vec::new(),
+                    pid_to_name: HashMap::new(),
+                });
+            }
+        }
+    } else {
         return Arc::new(PlayerDirData {
             skaters: Vec::new(),
             goalies: Vec::new(),
             pid_to_name: HashMap::new(),
         });
-    }
-
-    let rows: Vec<Value> = match supabase
-        .fetch_all("pwhl_players", &[("select", "player_id,name,position")])
-        .await
-    {
-        Ok(r) => r,
-        Err(e) => {
-            tracing::warn!(error = %e, "Data hub: could not load pwhl_players");
-            return Arc::new(PlayerDirData {
-                skaters: Vec::new(),
-                goalies: Vec::new(),
-                pid_to_name: HashMap::new(),
-            });
-        }
     };
 
     let mut skaters_set: HashSet<String> = HashSet::new();
@@ -474,7 +504,7 @@ async fn load_schedule_rows(state: &AppState) -> Arc<Vec<Value>> {
     }
 
     let (tracked, games) = tokio::join!(
-        load_tracked_games_cache(&state.supabase),
+        load_tracked_games_cache(state.duckdb.as_deref(), &state.supabase),
         state.schedule.get_seasons_games(&state.config.all_seasons)
     );
 
@@ -561,6 +591,7 @@ async fn load_schedule_rows(state: &AppState) -> Arc<Vec<Value>> {
 }
 
 async fn load_players_rows(
+    duckdb: Option<&DuckDbStore>,
     supabase: &SupabaseClient,
     seasons: &[String],
     states: &[String],
@@ -575,39 +606,66 @@ async fn load_players_rows(
         return hit;
     }
 
-    if !supabase.is_configured() {
-        return Arc::new(Vec::new());
-    }
-
-    let mut lu_params: Vec<(String, String)> = vec![
-        (
-            "select".to_string(),
-            "game_id,game_date,season,state,team,name,position,toi,number".to_string(),
-        ),
-        ("toi".to_string(), "gt.0".to_string()),
-    ];
-    if !seasons.is_empty() {
-        lu_params.push(("season".to_string(), pg_in(seasons)));
-    }
-    if !states.is_empty() {
-        lu_params.push(("state".to_string(), pg_in(states)));
-    }
-
-    let lu_fut = supabase.fetch_all::<Value, _, _>("pwhl_lineups", &lu_params);
-    let pl_fut = supabase.fetch_all::<Value, _, _>(
-        "pwhl_players",
-        &[("select", "player_id,name,jersey_number,position")],
-    );
-
-    let (lu_res, pl_res) = tokio::join!(lu_fut, pl_fut);
-    let lineup_rows = match lu_res {
-        Ok(r) => r,
-        Err(e) => {
-            tracing::warn!(error = %e, "Data hub: could not load pwhl_lineups");
-            return Arc::new(Vec::new());
+    let (lineup_rows, player_rows): (Vec<Value>, Vec<Value>) = if let Some(db) = duckdb {
+        let mut conds = vec!["toi > 0".to_string()];
+        let mut params: Vec<SqlParam> = Vec::new();
+        if !seasons.is_empty() {
+            push_in_clause_str(&mut conds, &mut params, "season", seasons);
         }
+        if !states.is_empty() {
+            push_in_clause_str(&mut conds, &mut params, "state", states);
+        }
+        let lu_sql = format!(
+            "SELECT game_id, game_date, season, state, team, name, position, toi, number \
+             FROM pwhl_lineups WHERE {}",
+            conds.join(" AND ")
+        );
+        let pl_sql = "SELECT player_id, name, jersey_number, position FROM pwhl_players";
+        let (lu_res, pl_res) = tokio::join!(
+            db.query_json_rows(&lu_sql, params),
+            db.query_json_rows(pl_sql, vec![])
+        );
+        let lu = match lu_res {
+            Ok(r) => r,
+            Err(e) => {
+                tracing::warn!(error = %e, "Data hub: DuckDB could not load pwhl_lineups");
+                return Arc::new(Vec::new());
+            }
+        };
+        (lu, pl_res.unwrap_or_default())
+    } else if supabase.is_configured() {
+        let mut lu_params: Vec<(String, String)> = vec![
+            (
+                "select".to_string(),
+                "game_id,game_date,season,state,team,name,position,toi,number".to_string(),
+            ),
+            ("toi".to_string(), "gt.0".to_string()),
+        ];
+        if !seasons.is_empty() {
+            lu_params.push(("season".to_string(), pg_in(seasons)));
+        }
+        if !states.is_empty() {
+            lu_params.push(("state".to_string(), pg_in(states)));
+        }
+
+        let lu_fut = supabase.fetch_all::<Value, _, _>("pwhl_lineups", &lu_params);
+        let pl_fut = supabase.fetch_all::<Value, _, _>(
+            "pwhl_players",
+            &[("select", "player_id,name,jersey_number,position")],
+        );
+
+        let (lu_res, pl_res) = tokio::join!(lu_fut, pl_fut);
+        let lu = match lu_res {
+            Ok(r) => r,
+            Err(e) => {
+                tracing::warn!(error = %e, "Data hub: could not load pwhl_lineups");
+                return Arc::new(Vec::new());
+            }
+        };
+        (lu, pl_res.unwrap_or_default())
+    } else {
+        return Arc::new(Vec::new());
     };
-    let player_rows = pl_res.unwrap_or_default();
 
     let mut by_norm: HashMap<String, Value> = HashMap::with_capacity(player_rows.len());
     for pr in player_rows {
@@ -904,7 +962,466 @@ fn parse_query_args(raw: Option<&str>) -> QueryArgs {
 }
 
 // ============================================================================
-// PostgREST filter builders & row formatters
+// Parameterized DuckDB SQL filter builders (`pwhl_pbp` & `pwhl_shifts`)
+// ============================================================================
+
+fn placeholders(n: usize) -> String {
+    vec!["?"; n].join(",")
+}
+
+fn push_in_clause_str(
+    conds: &mut Vec<String>,
+    params: &mut Vec<SqlParam>,
+    col: &str,
+    vals: &[String],
+) {
+    if vals.is_empty() {
+        return;
+    }
+    conds.push(format!("{col} IN ({})", placeholders(vals.len())));
+    for v in vals {
+        params.push(SqlParam::Text(v.clone()));
+    }
+}
+
+fn push_in_clause_i64(
+    conds: &mut Vec<String>,
+    params: &mut Vec<SqlParam>,
+    col: &str,
+    vals: &[i64],
+) {
+    if vals.is_empty() {
+        return;
+    }
+    conds.push(format!("{col} IN ({})", placeholders(vals.len())));
+    for &v in vals {
+        params.push(SqlParam::Int(v));
+    }
+}
+
+fn add_strength_sql_filter(
+    conds: &mut Vec<String>,
+    params: &mut Vec<SqlParam>,
+    col: &str,
+    strengths: &[String],
+) {
+    if strengths.is_empty() {
+        return;
+    }
+    let mut include_other = false;
+    let mut explicit: BTreeSet<String> = BTreeSet::new();
+    for s in strengths {
+        let trimmed = s.trim();
+        let su = trimmed.to_uppercase();
+        if su == "5V5" {
+            explicit.insert("5v5".to_string());
+        } else if su == "PP" {
+            for p in PP_STRENGTHS {
+                explicit.insert((*p).to_string());
+            }
+        } else if su == "SH" {
+            for sh in SH_STRENGTHS {
+                explicit.insert((*sh).to_string());
+            }
+        } else if su == "OTHER" {
+            include_other = true;
+        } else if !trimmed.is_empty() {
+            explicit.insert(trimmed.to_string());
+        }
+    }
+    if include_other {
+        let mut excluded: Vec<String> = CORE_STRENGTHS
+            .iter()
+            .filter(|&&c| !explicit.contains(c))
+            .map(|&c| c.to_string())
+            .collect();
+        excluded.sort();
+        if !excluded.is_empty() {
+            conds.push(format!("{col} NOT IN ({})", placeholders(excluded.len())));
+            for v in excluded {
+                params.push(SqlParam::Text(v));
+            }
+        }
+    } else if !explicit.is_empty() {
+        let list: Vec<String> = explicit.into_iter().collect();
+        push_in_clause_str(conds, params, col, &list);
+    }
+}
+
+/// Returns `(base_select_sql, count_sql, params)` for DuckDB `pwhl_pbp`,
+/// or `None` if filters are guaranteed to match 0 rows.
+fn build_pbp_duckdb_sql(args: &QueryArgs) -> Option<(String, String, Vec<SqlParam>)> {
+    let mut conds: Vec<String> = Vec::new();
+    let mut params: Vec<SqlParam> = Vec::new();
+
+    push_in_clause_str(&mut conds, &mut params, "season", &args.seasons);
+    push_in_clause_str(&mut conds, &mut params, "state", &args.states);
+
+    if !args.games.is_empty() {
+        let gids: Vec<i64> = args
+            .games
+            .iter()
+            .filter_map(|g| g.trim().parse::<i64>().ok())
+            .collect();
+        if gids.is_empty() {
+            return None;
+        }
+        push_in_clause_i64(&mut conds, &mut params, "game_id", &gids);
+    }
+
+    if !args.date_from.is_empty() {
+        conds.push("game_date >= ?".to_string());
+        params.push(SqlParam::Text(args.date_from.clone()));
+    }
+    if !args.date_to.is_empty() {
+        conds.push("game_date <= ?".to_string());
+        params.push(SqlParam::Text(args.date_to.clone()));
+    }
+
+    push_in_clause_str(&mut conds, &mut params, "period", &args.periods);
+    push_in_clause_str(&mut conds, &mut params, "event", &args.events);
+    push_in_clause_str(&mut conds, &mut params, "p1_name", &args.players);
+    push_in_clause_str(&mut conds, &mut params, "goalie_name", &args.goalies);
+
+    let team = if args.team != "All" {
+        args.team.as_str()
+    } else {
+        ""
+    };
+    if !team.is_empty() && !args.opponents.is_empty() {
+        let ph = placeholders(args.opponents.len());
+        conds.push(format!(
+            "((team_home = ? AND team_away IN ({ph})) OR (team_away = ? AND team_home IN ({ph})))"
+        ));
+        params.push(SqlParam::Text(team.to_string()));
+        for o in &args.opponents {
+            params.push(SqlParam::Text(o.clone()));
+        }
+        params.push(SqlParam::Text(team.to_string()));
+        for o in &args.opponents {
+            params.push(SqlParam::Text(o.clone()));
+        }
+    } else if !team.is_empty() {
+        conds.push("(team_home = ? OR team_away = ?)".to_string());
+        params.push(SqlParam::Text(team.to_string()));
+        params.push(SqlParam::Text(team.to_string()));
+    } else if !args.opponents.is_empty() {
+        let ph = placeholders(args.opponents.len());
+        conds.push(format!("(team_home IN ({ph}) OR team_away IN ({ph}))"));
+        for o in &args.opponents {
+            params.push(SqlParam::Text(o.clone()));
+        }
+        for o in &args.opponents {
+            params.push(SqlParam::Text(o.clone()));
+        }
+    }
+
+    add_strength_sql_filter(&mut conds, &mut params, "strength", &args.strengths);
+
+    for oi in &args.onice {
+        let clean = pg_sanitize_ilike(oi).to_lowercase();
+        if !clean.is_empty() {
+            conds.push(
+                "(CONTAINS(LOWER(COALESCE(home_players_names, '')), ?) \
+                 OR CONTAINS(LOWER(COALESCE(away_players_names, '')), ?))"
+                    .to_string(),
+            );
+            params.push(SqlParam::Text(clean.clone()));
+            params.push(SqlParam::Text(clean));
+        }
+    }
+
+    let search = pg_sanitize_ilike(&args.search);
+    if !search.is_empty() {
+        let s_low = search.to_lowercase();
+        let cols = [
+            "event",
+            "team",
+            "team_home",
+            "team_away",
+            "p1_name",
+            "p2_name",
+            "p3_name",
+            "goalie_name",
+        ];
+        let mut s_parts: Vec<String> = Vec::with_capacity(cols.len() + 1);
+        for col in cols {
+            s_parts.push(format!("CONTAINS(LOWER(COALESCE({col}, '')), ?)"));
+            params.push(SqlParam::Text(s_low.clone()));
+        }
+        if let Ok(gid_num) = search.parse::<i64>() {
+            if search.chars().all(|c| c.is_ascii_digit()) {
+                s_parts.push("game_id = ?".to_string());
+                params.push(SqlParam::Int(gid_num));
+            }
+        }
+        conds.push(format!("({})", s_parts.join(" OR ")));
+    }
+
+    let where_sql = if conds.is_empty() {
+        String::new()
+    } else {
+        format!(" WHERE {}", conds.join(" AND "))
+    };
+
+    let order_sql = if let Some(sort_col) = pbp_sort_col(&args.sort_by) {
+        let direction = if args.sort_dir == "asc" { "ASC" } else { "DESC" };
+        format!(" ORDER BY {sort_col} {direction} NULLS LAST, game_id DESC, event_id ASC")
+    } else {
+        " ORDER BY game_date DESC, game_id DESC, event_id ASC".to_string()
+    };
+
+    let base_select = format!("SELECT {PBP_SELECT_COLS} FROM pwhl_pbp{where_sql}{order_sql}");
+    let count_sql = format!("SELECT COUNT(*) FROM pwhl_pbp{where_sql}");
+    Some((base_select, count_sql, params))
+}
+
+/// Returns `(base_select_sql, count_sql, params)` for DuckDB `pwhl_shifts`,
+/// or `None` if filters are guaranteed to match 0 rows.
+fn build_shifts_duckdb_sql(
+    args: &QueryArgs,
+    state: &AppState,
+    tracked: &TrackedCacheData,
+    pdir: &PlayerDirData,
+) -> Option<(String, String, Vec<SqlParam>)> {
+    let mut conds: Vec<String> = Vec::new();
+    let mut params: Vec<SqlParam> = Vec::new();
+
+    push_in_clause_str(&mut conds, &mut params, "season", &args.seasons);
+    push_in_clause_str(&mut conds, &mut params, "state", &args.states);
+
+    let mut name_to_code: HashMap<String, String> = HashMap::new();
+    for t in &state.teams.teams {
+        name_to_code.insert(norm_name(&t.name), t.team_code.to_uppercase());
+    }
+
+    let team_name = if args.team != "All" {
+        args.team.as_str()
+    } else {
+        ""
+    };
+    let team_norm = if !team_name.is_empty() {
+        norm_name(team_name)
+    } else {
+        String::new()
+    };
+    if !team_norm.is_empty() {
+        let t_code = name_to_code.get(&team_norm)?;
+        conds.push("team = ?".to_string());
+        params.push(SqlParam::Text(t_code.clone()));
+    }
+
+    let mut g_filter: Option<BTreeSet<String>> = if !args.games.is_empty() {
+        Some(args.games.iter().cloned().collect())
+    } else {
+        None
+    };
+
+    let opp_set: HashSet<String> = args.opponents.iter().map(|x| norm_name(x)).collect();
+    if !args.date_from.is_empty() || !args.date_to.is_empty() || !opp_set.is_empty() {
+        let mut matched_gids: BTreeSet<String> = BTreeSet::new();
+        for gm in &tracked.rows {
+            let gd = gm.get("game_date").and_then(Value::as_str).unwrap_or("");
+            if !args.date_from.is_empty() && !gd.is_empty() && gd < args.date_from.as_str() {
+                continue;
+            }
+            if !args.date_to.is_empty() && !gd.is_empty() && gd > args.date_to.as_str() {
+                continue;
+            }
+            if !opp_set.is_empty() {
+                let hn = norm_name(gm.get("home_team").and_then(Value::as_str).unwrap_or(""));
+                let an = norm_name(gm.get("away_team").and_then(Value::as_str).unwrap_or(""));
+                if !team_norm.is_empty() {
+                    if hn == team_norm && !opp_set.contains(&an) {
+                        continue;
+                    }
+                    if an == team_norm && !opp_set.contains(&hn) {
+                        continue;
+                    }
+                    if hn != team_norm && an != team_norm {
+                        continue;
+                    }
+                } else if !opp_set.contains(&hn) && !opp_set.contains(&an) {
+                    continue;
+                }
+            }
+            if let Some(gid) = gm.get("game_id").and_then(Value::as_str) {
+                matched_gids.insert(gid.to_string());
+            }
+        }
+        g_filter = Some(match g_filter {
+            None => matched_gids,
+            Some(prev) => prev.intersection(&matched_gids).cloned().collect(),
+        });
+        if g_filter.as_ref().is_none_or(BTreeSet::is_empty) {
+            return None;
+        }
+    }
+
+    if let Some(gset) = g_filter {
+        let gids: Vec<i64> = gset
+            .into_iter()
+            .filter_map(|s| s.trim().parse::<i64>().ok())
+            .collect();
+        if gids.is_empty() {
+            return None;
+        }
+        push_in_clause_i64(&mut conds, &mut params, "game_id", &gids);
+    }
+
+    if !args.periods.is_empty() {
+        push_in_clause_str(
+            &mut conds,
+            &mut params,
+            "CAST(period AS VARCHAR)",
+            &args.periods,
+        );
+    }
+
+    add_strength_sql_filter(&mut conds, &mut params, "strength_state", &args.strengths);
+
+    let mut norm_to_pids: HashMap<String, Vec<i32>> = HashMap::new();
+    for (&pid, nm) in &pdir.pid_to_name {
+        norm_to_pids.entry(norm_name(nm)).or_default().push(pid);
+    }
+
+    if !args.goalies.is_empty() {
+        let mut g_pids: BTreeSet<i64> = BTreeSet::new();
+        for gnm in &args.goalies {
+            if let Some(pids) = norm_to_pids.get(&norm_name(gnm)) {
+                for &pid in pids {
+                    g_pids.insert(pid as i64);
+                }
+            }
+        }
+        if g_pids.is_empty() {
+            return None;
+        }
+        let list: Vec<i64> = g_pids.into_iter().collect();
+        push_in_clause_i64(&mut conds, &mut params, "goalie_id", &list);
+    }
+
+    let req_players: Vec<&String> = args.players.iter().chain(args.onice.iter()).collect();
+    if !req_players.is_empty() {
+        let mut p_pids: BTreeSet<i32> = BTreeSet::new();
+        for pnm in req_players {
+            if let Some(pids) = norm_to_pids.get(&norm_name(pnm)) {
+                for &pid in pids {
+                    p_pids.insert(pid);
+                }
+            }
+        }
+        if p_pids.is_empty() {
+            return None;
+        }
+        // Space-delimited token boundary match matching PostgREST `eq` + 3 `ilike` patterns
+        let mut tok_clauses: Vec<String> = Vec::with_capacity(p_pids.len());
+        for pid in p_pids {
+            tok_clauses.push("CONTAINS(' ' || COALESCE(player_id, '') || ' ', ?)".to_string());
+            params.push(SqlParam::Text(format!(" {pid} ")));
+        }
+        conds.push(format!("({})", tok_clauses.join(" OR ")));
+    }
+
+    let search = pg_sanitize_ilike(&args.search);
+    if !search.is_empty() {
+        let s_low = search.to_lowercase();
+        let mut s_parts: Vec<String> =
+            vec!["CONTAINS(LOWER(COALESCE(strength_state, '')), ?)".to_string()];
+        params.push(SqlParam::Text(s_low.clone()));
+
+        if let Ok(gid_num) = search.parse::<i64>() {
+            if search.chars().all(|c| c.is_ascii_digit()) {
+                s_parts.push("game_id = ?".to_string());
+                params.push(SqlParam::Int(gid_num));
+            }
+        }
+        let mut matched_codes: BTreeSet<String> = BTreeSet::new();
+        for t in &state.teams.teams {
+            if t.name.to_lowercase().contains(&s_low) || t.team_code.to_lowercase() == s_low {
+                matched_codes.insert(t.team_code.to_uppercase());
+            }
+        }
+        if !matched_codes.is_empty() {
+            let list: Vec<String> = matched_codes.into_iter().collect();
+            s_parts.push(format!("team IN ({})", placeholders(list.len())));
+            for c in list {
+                params.push(SqlParam::Text(c));
+            }
+        }
+        let mut matched_pids: Vec<i32> = pdir
+            .pid_to_name
+            .iter()
+            .filter(|(_, nm)| nm.to_lowercase().contains(&s_low))
+            .map(|(&pid, _)| pid)
+            .collect();
+        matched_pids.sort_unstable();
+        for pid in matched_pids.into_iter().take(20) {
+            s_parts.push("goalie_id = ?".to_string());
+            params.push(SqlParam::Int(pid as i64));
+            s_parts.push("CONTAINS(COALESCE(player_id, ''), ?)".to_string());
+            params.push(SqlParam::Text(pid.to_string()));
+        }
+        let matched_date_gids: Vec<i64> = tracked
+            .rows
+            .iter()
+            .filter(|gm| {
+                let gd = gm
+                    .get("game_date")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_lowercase();
+                let ht = gm
+                    .get("home_team")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_lowercase();
+                let at = gm
+                    .get("away_team")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_lowercase();
+                gd.contains(&s_low) || ht.contains(&s_low) || at.contains(&s_low)
+            })
+            .filter_map(|gm| {
+                gm.get("game_id")
+                    .and_then(Value::as_str)
+                    .and_then(|s| s.parse::<i64>().ok())
+            })
+            .take(40)
+            .collect();
+        if !matched_date_gids.is_empty() {
+            s_parts.push(format!(
+                "game_id IN ({})",
+                placeholders(matched_date_gids.len())
+            ));
+            for g in matched_date_gids {
+                params.push(SqlParam::Int(g));
+            }
+        }
+        conds.push(format!("({})", s_parts.join(" OR ")));
+    }
+
+    let where_sql = if conds.is_empty() {
+        String::new()
+    } else {
+        format!(" WHERE {}", conds.join(" AND "))
+    };
+
+    let order_sql = if let Some(sort_col) = shifts_sort_col(&args.sort_by) {
+        let direction = if args.sort_dir == "asc" { "ASC" } else { "DESC" };
+        format!(" ORDER BY {sort_col} {direction} NULLS LAST, game_id DESC, period ASC, shift_index ASC")
+    } else {
+        " ORDER BY game_id DESC, period ASC, shift_index ASC".to_string()
+    };
+
+    let base_select = format!("SELECT {SHIFTS_SELECT_COLS} FROM pwhl_shifts{where_sql}{order_sql}");
+    let count_sql = format!("SELECT COUNT(*) FROM pwhl_shifts{where_sql}");
+    Some((base_select, count_sql, params))
+}
+
+// ============================================================================
+// PostgREST filter builders & row formatters (Supabase fallback)
 // ============================================================================
 
 fn pg_quote(val: &str) -> String {
@@ -1444,6 +1961,36 @@ async fn query_pbp_page(
     mut page: usize,
     page_size: usize,
 ) -> (Vec<Value>, usize, usize) {
+    if let Some(db) = state.duckdb.as_deref() {
+        let Some((base_sql, count_sql, params)) = build_pbp_duckdb_sql(args) else {
+            return (Vec::new(), 0, 1);
+        };
+        let total = match db.query_count(&count_sql, params.clone()).await {
+            Ok(c) => c,
+            Err(e) => {
+                tracing::warn!(error = %e, "Data hub DuckDB pbp count failed");
+                return (Vec::new(), 0, 1);
+            }
+        };
+        let total_pages = total.div_ceil(page_size).max(1);
+        if page > total_pages && total > 0 {
+            page = total_pages;
+        }
+        if total == 0 {
+            return (Vec::new(), 0, 1);
+        }
+        let offset = (page - 1) * page_size;
+        let raw = match db.query_page_json(&base_sql, params, page_size, offset).await {
+            Ok(r) => r,
+            Err(e) => {
+                tracing::warn!(error = %e, "Data hub DuckDB pbp page failed");
+                return (Vec::new(), 0, 1);
+            }
+        };
+        let rows = raw.iter().map(format_pbp_row).collect();
+        return (rows, total, page);
+    }
+
     if !state.supabase.is_configured() {
         return (Vec::new(), 0, 1);
     }
@@ -1480,13 +2027,55 @@ async fn query_shifts_page(
     mut page: usize,
     page_size: usize,
 ) -> (Vec<Value>, usize, usize) {
+    let (tracked, pdir) = tokio::join!(
+        load_tracked_games_cache(state.duckdb.as_deref(), &state.supabase),
+        load_player_directory(state.duckdb.as_deref(), &state.supabase)
+    );
+    let code_to_name: HashMap<String, String> = state
+        .teams
+        .teams
+        .iter()
+        .map(|t| (t.team_code.to_uppercase(), t.name.clone()))
+        .collect();
+
+    if let Some(db) = state.duckdb.as_deref() {
+        let Some((base_sql, count_sql, params)) =
+            build_shifts_duckdb_sql(args, state, &tracked, &pdir)
+        else {
+            return (Vec::new(), 0, 1);
+        };
+        let total = match db.query_count(&count_sql, params.clone()).await {
+            Ok(c) => c,
+            Err(e) => {
+                tracing::warn!(error = %e, "Data hub DuckDB shifts count failed");
+                return (Vec::new(), 0, 1);
+            }
+        };
+        let total_pages = total.div_ceil(page_size).max(1);
+        if page > total_pages && total > 0 {
+            page = total_pages;
+        }
+        if total == 0 {
+            return (Vec::new(), 0, 1);
+        }
+        let offset = (page - 1) * page_size;
+        let raw = match db.query_page_json(&base_sql, params, page_size, offset).await {
+            Ok(r) => r,
+            Err(e) => {
+                tracing::warn!(error = %e, "Data hub DuckDB shifts page failed");
+                return (Vec::new(), 0, 1);
+            }
+        };
+        let rows = raw
+            .iter()
+            .map(|r| format_shift_row(r, &pdir.pid_to_name, &code_to_name, &tracked.by_gid))
+            .collect();
+        return (rows, total, page);
+    }
+
     if !state.supabase.is_configured() {
         return (Vec::new(), 0, 1);
     }
-    let (tracked, pdir) = tokio::join!(
-        load_tracked_games_cache(&state.supabase),
-        load_player_directory(&state.supabase)
-    );
     let Some(params) = build_shifts_pg_params(args, state, &tracked, &pdir) else {
         return (Vec::new(), 0, 1);
     };
@@ -1514,12 +2103,6 @@ async fn query_shifts_page(
         }
     }
 
-    let code_to_name: HashMap<String, String> = state
-        .teams
-        .teams
-        .iter()
-        .map(|t| (t.team_code.to_uppercase(), t.name.clone()))
-        .collect();
     let rows = raw
         .iter()
         .map(|r| format_shift_row(r, &pdir.pid_to_name, &code_to_name, &tracked.by_gid))
@@ -1604,7 +2187,13 @@ fn sort_rows(rows: Vec<Value>, sort_by: &str, sort_dir: &str) -> Vec<Value> {
 }
 
 async fn filter_players_rows(state: &AppState, args: &QueryArgs) -> Vec<Value> {
-    let rows = load_players_rows(&state.supabase, &args.seasons, &args.states).await;
+    let rows = load_players_rows(
+        state.duckdb.as_deref(),
+        &state.supabase,
+        &args.seasons,
+        &args.states,
+    )
+    .await;
     let team_norm = if args.team != "All" {
         norm_name(&args.team)
     } else {
@@ -1726,7 +2315,7 @@ async fn filter_schedule_rows(state: &AppState, args: &QueryArgs) -> Vec<Value> 
 }
 
 async fn filter_tracking_rows(state: &AppState, args: &QueryArgs) -> Vec<Value> {
-    let tracked = load_tracked_games_cache(&state.supabase).await;
+    let tracked = load_tracked_games_cache(state.duckdb.as_deref(), &state.supabase).await;
     let team_norm = if args.team != "All" {
         norm_name(&args.team)
     } else {
@@ -1839,7 +2428,7 @@ fn strip_private_keys(row: Value) -> Value {
 async fn data_filters(State(state): State<Arc<AppState>>) -> Json<Value> {
     let (sched, pdir) = tokio::join!(
         load_schedule_rows(&state),
-        load_player_directory(&state.supabase)
+        load_player_directory(state.duckdb.as_deref(), &state.supabase)
     );
 
     let mut teams: Vec<String> = state
@@ -1930,7 +2519,7 @@ async fn data_games(
     let mut games_map: HashMap<String, (String, String)> = HashMap::new();
 
     if ds == "shifts" || ds == "tracking" {
-        let tracked = load_tracked_games_cache(&state.supabase).await;
+        let tracked = load_tracked_games_cache(state.duckdb.as_deref(), &state.supabase).await;
         for r in &tracked.rows {
             if !s_set.is_empty()
                 && !s_set.contains(r.get("season").and_then(Value::as_str).unwrap_or(""))
@@ -2139,60 +2728,94 @@ async fn data_export(
         let keys: Vec<&'static str> = columns.iter().map(|c| c.key).collect();
 
         if ds == "pbp" {
-            if !state_clone.supabase.is_configured() {
-                return;
-            }
-            let params = build_pbp_pg_params(&args);
             let chunk_size = 1000usize;
-            let mut offset = 0usize;
-            loop {
-                let raw = match state_clone
-                    .supabase
-                    .query_raw_page("pwhl_pbp", &params, offset, chunk_size, false)
-                    .await
-                {
-                    Ok((r, _)) => r,
-                    Err(e) => {
-                        tracing::warn!(error = %e, "Data hub CSV export pbp page failed");
+            if let Some(db) = state_clone.duckdb.as_deref() {
+                let Some((base_sql, _, params)) = build_pbp_duckdb_sql(&args) else {
+                    return;
+                };
+                let mut offset = 0usize;
+                loop {
+                    let raw = match db
+                        .query_page_json(&base_sql, params.clone(), chunk_size, offset)
+                        .await
+                    {
+                        Ok(r) => r,
+                        Err(e) => {
+                            tracing::warn!(error = %e, "Data hub DuckDB CSV export pbp page failed");
+                            break;
+                        }
+                    };
+                    let count = raw.len();
+                    if count == 0 {
                         break;
                     }
-                };
-                let count = raw.len();
-                if count == 0 {
-                    break;
-                }
-                for batch in raw.chunks(250) {
-                    let mut out_buf: Vec<u8> = Vec::with_capacity(32 * 1024);
-                    {
-                        let mut wtr = csv::Writer::from_writer(&mut out_buf);
-                        for item in batch {
-                            let formatted = format_pbp_row(item);
-                            let fields: Vec<String> =
-                                keys.iter().map(|k| csv_cell(formatted.get(*k))).collect();
-                            let _ = wtr.write_record(fields);
+                    for batch in raw.chunks(250) {
+                        let mut out_buf: Vec<u8> = Vec::with_capacity(32 * 1024);
+                        {
+                            let mut wtr = csv::Writer::from_writer(&mut out_buf);
+                            for item in batch {
+                                let formatted = format_pbp_row(item);
+                                let fields: Vec<String> =
+                                    keys.iter().map(|k| csv_cell(formatted.get(*k))).collect();
+                                let _ = wtr.write_record(fields);
+                            }
+                            let _ = wtr.flush();
                         }
-                        let _ = wtr.flush();
+                        if tx.send(Ok(Bytes::from(out_buf))).await.is_err() {
+                            return;
+                        }
                     }
-                    if tx.send(Ok(Bytes::from(out_buf))).await.is_err() {
-                        return;
+                    if count < chunk_size {
+                        break;
                     }
+                    offset += chunk_size;
                 }
-                if count < chunk_size {
-                    break;
+            } else if state_clone.supabase.is_configured() {
+                let params = build_pbp_pg_params(&args);
+                let mut offset = 0usize;
+                loop {
+                    let raw = match state_clone
+                        .supabase
+                        .query_raw_page("pwhl_pbp", &params, offset, chunk_size, false)
+                        .await
+                    {
+                        Ok((r, _)) => r,
+                        Err(e) => {
+                            tracing::warn!(error = %e, "Data hub CSV export pbp page failed");
+                            break;
+                        }
+                    };
+                    let count = raw.len();
+                    if count == 0 {
+                        break;
+                    }
+                    for batch in raw.chunks(250) {
+                        let mut out_buf: Vec<u8> = Vec::with_capacity(32 * 1024);
+                        {
+                            let mut wtr = csv::Writer::from_writer(&mut out_buf);
+                            for item in batch {
+                                let formatted = format_pbp_row(item);
+                                let fields: Vec<String> =
+                                    keys.iter().map(|k| csv_cell(formatted.get(*k))).collect();
+                                let _ = wtr.write_record(fields);
+                            }
+                            let _ = wtr.flush();
+                        }
+                        if tx.send(Ok(Bytes::from(out_buf))).await.is_err() {
+                            return;
+                        }
+                    }
+                    if count < chunk_size {
+                        break;
+                    }
+                    offset += chunk_size;
                 }
-                offset += chunk_size;
             }
         } else if ds == "shifts" {
-            if !state_clone.supabase.is_configured() {
-                return;
-            }
             let (tracked, pdir) = tokio::join!(
-                load_tracked_games_cache(&state_clone.supabase),
-                load_player_directory(&state_clone.supabase)
+                load_tracked_games_cache(state_clone.duckdb.as_deref(), &state_clone.supabase),
+                load_player_directory(state_clone.duckdb.as_deref(), &state_clone.supabase)
             );
-            let Some(params) = build_shifts_pg_params(&args, &state_clone, &tracked, &pdir) else {
-                return;
-            };
             let code_to_name: HashMap<String, String> = state_clone
                 .teams
                 .teams
@@ -2200,48 +2823,102 @@ async fn data_export(
                 .map(|t| (t.team_code.to_uppercase(), t.name.clone()))
                 .collect();
             let chunk_size = 1000usize;
-            let mut offset = 0usize;
-            loop {
-                let raw = match state_clone
-                    .supabase
-                    .query_raw_page("pwhl_shifts", &params, offset, chunk_size, false)
-                    .await
-                {
-                    Ok((r, _)) => r,
-                    Err(e) => {
-                        tracing::warn!(error = %e, "Data hub CSV export shifts page failed");
+            if let Some(db) = state_clone.duckdb.as_deref() {
+                let Some((base_sql, _, params)) =
+                    build_shifts_duckdb_sql(&args, &state_clone, &tracked, &pdir)
+                else {
+                    return;
+                };
+                let mut offset = 0usize;
+                loop {
+                    let raw = match db
+                        .query_page_json(&base_sql, params.clone(), chunk_size, offset)
+                        .await
+                    {
+                        Ok(r) => r,
+                        Err(e) => {
+                            tracing::warn!(error = %e, "Data hub DuckDB CSV export shifts page failed");
+                            break;
+                        }
+                    };
+                    let count = raw.len();
+                    if count == 0 {
                         break;
                     }
-                };
-                let count = raw.len();
-                if count == 0 {
-                    break;
-                }
-                for batch in raw.chunks(250) {
-                    let mut out_buf: Vec<u8> = Vec::with_capacity(32 * 1024);
-                    {
-                        let mut wtr = csv::Writer::from_writer(&mut out_buf);
-                        for item in batch {
-                            let formatted = format_shift_row(
-                                item,
-                                &pdir.pid_to_name,
-                                &code_to_name,
-                                &tracked.by_gid,
-                            );
-                            let fields: Vec<String> =
-                                keys.iter().map(|k| csv_cell(formatted.get(*k))).collect();
-                            let _ = wtr.write_record(fields);
+                    for batch in raw.chunks(250) {
+                        let mut out_buf: Vec<u8> = Vec::with_capacity(32 * 1024);
+                        {
+                            let mut wtr = csv::Writer::from_writer(&mut out_buf);
+                            for item in batch {
+                                let formatted = format_shift_row(
+                                    item,
+                                    &pdir.pid_to_name,
+                                    &code_to_name,
+                                    &tracked.by_gid,
+                                );
+                                let fields: Vec<String> =
+                                    keys.iter().map(|k| csv_cell(formatted.get(*k))).collect();
+                                let _ = wtr.write_record(fields);
+                            }
+                            let _ = wtr.flush();
                         }
-                        let _ = wtr.flush();
+                        if tx.send(Ok(Bytes::from(out_buf))).await.is_err() {
+                            return;
+                        }
                     }
-                    if tx.send(Ok(Bytes::from(out_buf))).await.is_err() {
-                        return;
+                    if count < chunk_size {
+                        break;
                     }
+                    offset += chunk_size;
                 }
-                if count < chunk_size {
-                    break;
+            } else if state_clone.supabase.is_configured() {
+                let Some(params) = build_shifts_pg_params(&args, &state_clone, &tracked, &pdir)
+                else {
+                    return;
+                };
+                let mut offset = 0usize;
+                loop {
+                    let raw = match state_clone
+                        .supabase
+                        .query_raw_page("pwhl_shifts", &params, offset, chunk_size, false)
+                        .await
+                    {
+                        Ok((r, _)) => r,
+                        Err(e) => {
+                            tracing::warn!(error = %e, "Data hub CSV export shifts page failed");
+                            break;
+                        }
+                    };
+                    let count = raw.len();
+                    if count == 0 {
+                        break;
+                    }
+                    for batch in raw.chunks(250) {
+                        let mut out_buf: Vec<u8> = Vec::with_capacity(32 * 1024);
+                        {
+                            let mut wtr = csv::Writer::from_writer(&mut out_buf);
+                            for item in batch {
+                                let formatted = format_shift_row(
+                                    item,
+                                    &pdir.pid_to_name,
+                                    &code_to_name,
+                                    &tracked.by_gid,
+                                );
+                                let fields: Vec<String> =
+                                    keys.iter().map(|k| csv_cell(formatted.get(*k))).collect();
+                                let _ = wtr.write_record(fields);
+                            }
+                            let _ = wtr.flush();
+                        }
+                        if tx.send(Ok(Bytes::from(out_buf))).await.is_err() {
+                            return;
+                        }
+                    }
+                    if count < chunk_size {
+                        break;
+                    }
+                    offset += chunk_size;
                 }
-                offset += chunk_size;
             }
         } else {
             let (_, small_rows, _) = query_small_dataset(&state_clone, &args).await;
@@ -2304,10 +2981,50 @@ async fn data_pbp(
 
         let mut total_count = 0usize;
         let mut first = true;
+        let chunk_size = 1000usize;
 
-        if state_clone.supabase.is_configured() {
+        if let Some(db) = state_clone.duckdb.as_deref() {
+            if let Some((base_sql, _, params)) = build_pbp_duckdb_sql(&args) {
+                let mut offset = 0usize;
+                loop {
+                    let raw = match db
+                        .query_page_json(&base_sql, params.clone(), chunk_size, offset)
+                        .await
+                    {
+                        Ok(r) => r,
+                        Err(e) => {
+                            tracing::warn!(error = %e, "Data hub DuckDB /api/data/pbp page failed");
+                            break;
+                        }
+                    };
+                    let count = raw.len();
+                    if count == 0 {
+                        break;
+                    }
+                    for batch in raw.chunks(200) {
+                        let mut buf: Vec<u8> = Vec::with_capacity(32 * 1024);
+                        for item in batch {
+                            if first {
+                                first = false;
+                            } else {
+                                buf.push(b',');
+                            }
+                            let formatted = format_pbp_row(item);
+                            let _ = serde_json::to_writer(&mut buf, &formatted);
+                            total_count += 1;
+                        }
+                        if tx.send(Ok(Bytes::from(buf))).await.is_err() {
+                            return;
+                        }
+                    }
+                    if count < chunk_size {
+                        break;
+                    }
+                    offset += chunk_size;
+                }
+            }
+        } else if state_clone.supabase.is_configured() {
             let params = build_pbp_pg_params(&args);
-            let chunk_size = 1000usize;
             let mut offset = 0usize;
 
             loop {
@@ -2568,5 +3285,44 @@ mod tests {
         assert!(s.next().await.is_none());
         assert!(s.next().await.is_none());
         assert!(s.next().await.is_none());
+    }
+
+    #[test]
+    fn test_build_pbp_duckdb_sql_parameterized() {
+        let args = parse_query_args(Some(
+            "seasons=2025/2026&games=326&strengths=PP,Other&team=Seattle+Torrent&opponents=Boston+Fleet&onice=Poulin&search=326&sort_by=xG&sort_dir=asc",
+        ));
+        let (base_sql, count_sql, params) = build_pbp_duckdb_sql(&args).expect("valid sql");
+        assert!(base_sql.contains("season IN (?)"));
+        assert!(base_sql.contains("game_id IN (?)"));
+        assert!(base_sql.contains("strength NOT IN (?,?,?,?)"));
+        assert!(base_sql.contains("ORDER BY xg ASC NULLS LAST, game_id DESC, event_id ASC"));
+        assert!(count_sql.starts_with("SELECT COUNT(*) FROM pwhl_pbp WHERE "));
+        // Ensure raw user strings are NOT interpolated into SQL
+        assert!(!base_sql.contains("Seattle Torrent"));
+        assert!(!base_sql.contains("Poulin"));
+        assert!(params.len() >= 10);
+    }
+
+    #[tokio::test]
+    async fn test_duckdb_local_parquet_data_hub_queries_if_present() {
+        let parquet_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .join("data_parquet");
+        if !parquet_dir.join("pwhl_pbp.parquet").is_file() {
+            return;
+        }
+        let db = DuckDbStore::open_for_local_dir(&parquet_dir, "150MB", 2)
+            .expect("open local parquet DuckDbStore");
+
+        let args = parse_query_args(Some("seasons=2025/2026&games=326"));
+        let (base_sql, count_sql, params) = build_pbp_duckdb_sql(&args).unwrap();
+        let total = db.query_count(&count_sql, params.clone()).await.unwrap();
+        assert!(total > 0, "expected pbp rows for game 326");
+        let page = db.query_page_json(&base_sql, params, 25, 0).await.unwrap();
+        assert_eq!(page.len(), 25.min(total));
+        let formatted = format_pbp_row(&page[0]);
+        assert_eq!(formatted["game_id"], "326");
     }
 }

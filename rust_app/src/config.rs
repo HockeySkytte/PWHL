@@ -6,10 +6,54 @@ use std::path::{Path, PathBuf};
 use regex::Regex;
 use serde::Serialize;
 
+/// Data backend selection controlled by `PWHL_DATA_BACKEND`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DataBackend {
+    /// Use DuckDB/Parquet if `PWHL_PARQUET_BASE_URL` is set, `parquet_dir/pwhl_pbp.parquet`
+    /// exists, or `duckdb_path` exists; otherwise fall back to Supabase.
+    Auto,
+    /// Force DuckDB over local Parquet or remote HTTPS Parquet (`PWHL_PARQUET_BASE_URL`).
+    DuckDb,
+    /// Force Supabase PostgREST backend.
+    Supabase,
+}
+
+impl DataBackend {
+    pub fn parse(raw: Option<&str>) -> Self {
+        match raw
+            .unwrap_or("auto")
+            .trim()
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "duckdb" | "parquet" | "local" => Self::DuckDb,
+            "supabase" | "postgrest" => Self::Supabase,
+            _ => Self::Auto,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::DuckDb => "duckdb",
+            Self::Supabase => "supabase",
+        }
+    }
+}
+
 /// Application configuration resolved from environment variables and repository paths.
 #[derive(Debug, Clone)]
 pub struct AppConfig {
     pub port: u16,
+    pub data_backend: DataBackend,
+    pub parquet_dir: PathBuf,
+    pub parquet_cache_dir: PathBuf,
+    pub duckdb_path: PathBuf,
+    pub parquet_base_url: Option<String>,
+    pub parquet_refresh_secs: u64,
+    pub duckdb_memory_limit: String,
+    pub duckdb_threads: usize,
+
     pub supabase_url: Option<String>,
     pub supabase_key: Option<String>,
     pub stripe_secret_key: Option<String>,
@@ -59,6 +103,27 @@ impl AppConfig {
             .and_then(|v| v.trim().parse::<u16>().ok())
             .unwrap_or(8501);
 
+        let data_backend = DataBackend::parse(env_non_empty("PWHL_DATA_BACKEND").as_deref());
+        let parquet_dir = env_path("PWHL_PARQUET_DIR")
+            .unwrap_or_else(|| repo_root.join("data_parquet"));
+        let parquet_cache_dir = env_path("PWHL_PARQUET_CACHE_DIR")
+            .unwrap_or_else(|| env::temp_dir().join("pwhl_parquet_cache"));
+        let duckdb_path = env_path("PWHL_DUCKDB_PATH")
+            .unwrap_or_else(|| parquet_dir.join("pwhl.duckdb"));
+        let parquet_base_url = env_non_empty("PWHL_PARQUET_BASE_URL")
+            .map(|u| u.trim_end_matches('/').to_string());
+        let parquet_refresh_secs = env_non_empty("PWHL_PARQUET_REFRESH_SECS")
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(1800);
+        let duckdb_memory_limit = env_non_empty("DUCKDB_MEMORY_LIMIT")
+            .unwrap_or_else(|| "150MB".to_string());
+        let duckdb_threads = env_non_empty("DUCKDB_THREADS")
+            .and_then(|v| v.parse::<usize>().ok())
+            .filter(|&n| n >= 1)
+            .unwrap_or(2);
+
+        // If `SUPABASE_URL` is explicitly set to empty string in the process env (e.g. testing
+        // decoupled DuckDB mode with `SUPABASE_URL=""`), do NOT read fallback `.env` files!
         let (supabase_url, supabase_key) = load_supabase_creds(&repo_root);
 
         let stripe_secret_key = env_non_empty("STRIPE_SECRET_KEY");
@@ -111,6 +176,14 @@ impl AppConfig {
 
         Self {
             port,
+            data_backend,
+            parquet_dir,
+            parquet_cache_dir,
+            duckdb_path,
+            parquet_base_url,
+            parquet_refresh_secs,
+            duckdb_memory_limit,
+            duckdb_threads,
             supabase_url,
             supabase_key,
             stripe_secret_key,
@@ -136,6 +209,19 @@ impl AppConfig {
             all_seasons: vec![1, 3, 5, 6, 8, 9, 11],
             active_season_ids: vec![11],
             season_mapping,
+        }
+    }
+
+    /// True if DuckDB/Parquet should be used as the active data backend.
+    pub fn should_use_duckdb(&self) -> bool {
+        match self.data_backend {
+            DataBackend::DuckDb => true,
+            DataBackend::Supabase => false,
+            DataBackend::Auto => {
+                self.parquet_base_url.is_some()
+                    || self.parquet_dir.join("pwhl_pbp.parquet").is_file()
+                    || self.duckdb_path.is_file()
+            }
         }
     }
 
@@ -221,7 +307,6 @@ fn detect_repo_root() -> PathBuf {
         return root;
     }
     let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    // Check cwd, parent (when run from rust_app/), and exe ancestors.
     let mut candidates = vec![cwd.clone()];
     if let Some(parent) = cwd.parent() {
         candidates.push(parent.to_path_buf());
@@ -240,6 +325,13 @@ fn detect_repo_root() -> PathBuf {
 }
 
 fn load_supabase_creds(repo_root: &Path) -> (Option<String>, Option<String>) {
+    // Respect explicit blank SUPABASE_URL="" in environment (e.g. offline/DuckDB-only testing)
+    if let Ok(raw_url) = env::var("SUPABASE_URL") {
+        if raw_url.trim().is_empty() {
+            return (None, None);
+        }
+    }
+
     let url = env_non_empty("SUPABASE_URL")
         .map(|u| u.trim_end_matches('/').to_string())
         .filter(|u| !u.contains("your-"));
@@ -253,7 +345,7 @@ fn load_supabase_creds(repo_root: &Path) -> (Option<String>, Option<String>) {
         return (url, key);
     }
 
-    // Fallback scan matching line_tool_api.py ENV_CANDIDATES
+    // Fallback scan matching legacy ENV_CANDIDATES
     let candidates = [
         repo_root.join(".env"),
         PathBuf::from(r"C:\Apps\NHL\.env"),

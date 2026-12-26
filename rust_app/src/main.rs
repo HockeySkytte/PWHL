@@ -48,6 +48,22 @@ async fn main() -> Result<()> {
 
     let app_state = AppState::init(config).await?;
 
+    if let Some(db) = app_state.duckdb.as_deref() {
+        tracing::info!(
+            data_backend = "duckdb",
+            source = db.source_description(),
+            memory_limit = %app_state.config.duckdb_memory_limit,
+            threads = app_state.config.duckdb_threads,
+            "Active data backend: DuckDB/Parquet"
+        );
+    } else {
+        tracing::info!(
+            data_backend = "supabase",
+            supabase_configured = app_state.supabase.is_configured(),
+            "Active data backend: Supabase PostgREST"
+        );
+    }
+
     // Optional schedule prewarm matching flask_app.py (seasons 11 & 8 only)
     if !disable_prewarm {
         let warm_state = Arc::clone(&app_state);
@@ -57,6 +73,37 @@ async fn main() -> Result<()> {
                 warm_state.schedule.get_season_games(8),
             );
             tracing::info!("Prewarmed schedule cache for seasons 11 & 8");
+        });
+    }
+
+    // Periodic ETag-checked Parquet refresh when backed by remote Cloudflare R2
+    if app_state.duckdb.as_deref().is_some_and(|db| db.is_remote())
+        && app_state.config.parquet_refresh_secs > 0
+    {
+        let refresh_state = Arc::clone(&app_state);
+        let interval_secs = app_state.config.parquet_refresh_secs;
+        tokio::spawn(async move {
+            let mut ticker = tokio::time::interval(std::time::Duration::from_secs(interval_secs));
+            ticker.tick().await; // skip immediate tick (just synced on boot)
+            loop {
+                ticker.tick().await;
+                if let Some(db) = refresh_state.duckdb.as_deref() {
+                    match db.sync_remote(&refresh_state.http).await {
+                        Ok(true) => {
+                            refresh_state.invalidate_data_caches();
+                            if let Err(err) = refresh_state.analytics.load(true).await {
+                                tracing::warn!(error = %err, "Failed reloading analytics after R2 Parquet update");
+                            } else {
+                                tracing::info!("Reloaded analytics snapshot after R2 Parquet update");
+                            }
+                        }
+                        Ok(false) => {}
+                        Err(err) => {
+                            tracing::warn!(error = %err, "Periodic R2 Parquet refresh check failed");
+                        }
+                    }
+                }
+            }
         });
     }
 
