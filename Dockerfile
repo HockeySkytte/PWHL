@@ -1,0 +1,39 @@
+# Multi-stage lean Linux release build for Render (targeting ~30-85 MB RSS)
+# Build context is the repository root (`.`):
+#   docker build -t pwhl-rust-app .
+
+FROM rust:1-slim-bookworm AS builder
+
+WORKDIR /build/rust_app
+
+# Cache dependency compilation separately from source changes
+COPY rust_app/Cargo.toml rust_app/Cargo.lock* ./
+RUN mkdir -p src && echo "fn main() {}" > src/main.rs \
+    && cargo build --release \
+    && rm -rf src
+
+COPY rust_app/src ./src
+# Touch main.rs so cargo rebuilds the real binary over the cached deps
+RUN touch src/main.rs && cargo build --release
+
+FROM debian:bookworm-slim AS runtime
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+COPY --from=builder /build/rust_app/target/release/pwhl_rust_app /app/pwhl_rust_app
+COPY templates /app/templates
+COPY static /app/static
+COPY Teams.csv /app/Teams.csv
+COPY models/xg_model.json /app/models/xg_model.json
+
+ENV PORT=10000 \
+    DATA_ROOT=/app \
+    RUST_LOG=info,tower_http=info
+
+EXPOSE 10000
+
+CMD ["/app/pwhl_rust_app"]

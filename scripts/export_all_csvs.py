@@ -92,7 +92,7 @@ def _direct_data_api():
     """Call the upstream PWHL/HockeyTech feed directly (cached singleton)."""
     global _DIRECT_API_SINGLETON
     if _DIRECT_API_SINGLETON is None:
-        from flask_app import PWHLDataAPI  # type: ignore
+        from scripts.pwhl_api import PWHLDataAPI  # type: ignore
         _DIRECT_API_SINGLETON = PWHLDataAPI()
     return _DIRECT_API_SINGLETON
 
